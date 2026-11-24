@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es-PE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mensajes · Auto Marketplace</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/ui/estilo.css">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+</head>
+<body>
+<a class="sr saltar" href="#contenido">Ir a los mensajes</a>
+<header class="top">
+  <div class="marca">
+    <span class="logo" aria-hidden="true"><i class="ph-bold ph-storefront"></i></span>
+    <div><b>Auto Marketplace</b><small>Responde a tus compradores sin salir de aquí</small></div>
+  </div>
+  <nav class="nav" aria-label="Secciones">
+    <a href="/"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
+    <a href="/inventario"><i class="ph ph-package" aria-hidden="true"></i><span>Inventario</span></a>
+    <a href="/mensajes" aria-current="page"><i class="ph ph-chats-circle" aria-hidden="true"></i><span>Mensajes</span><b class="nav-num" data-nav-num hidden></b></a>
+  </nav>
+  <span class="estado-pub" id="estado-pub" aria-live="polite"><span class="punto"></span><span id="estado-txt">En espera</span></span>
+  <button type="button" class="btn btn-ghost btn-icon" id="tema" aria-label="Cambiar tema claro u oscuro"><i class="ph ph-moon"></i></button>
+</header>
+
+<main class="page" id="contenido">
+  <h1 class="sr">Mensajes de Marketplace</h1>
+
+  <div class="aviso aviso-warn" id="msj-error" role="alert" hidden>
+    <i class="ph ph-warning" aria-hidden="true"></i>
+    <div><b>No pude revisar tus mensajes</b><p id="msj-error-txt"></p></div>
+  </div>
+
+  <section class="card chat" aria-label="Conversaciones" id="chat">
+    <div class="chat-lista" id="panel-lista">
+      <div class="chat-barra">
+        <div><h2>Compradores</h2><p id="revisado" aria-live="polite">Cargando…</p></div>
+        <button type="button" class="btn btn-sm" id="revisar"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i><span>Revisar ahora</span></button>
+      </div>
+      <ul class="convs" id="convs" aria-label="Conversaciones"></ul>
+    </div>
+    <div class="chat-hilo" id="panel-hilo" aria-live="off">
+      <div class="vacio" id="hilo-vacio"><i class="ph ph-chats-circle" aria-hidden="true"></i><b>Elige una conversación</b><span>Aquí ves lo que te escribió el comprador y le respondes.</span></div>
+    </div>
+  </section>
+  <p class="hint nota-msj"><i class="ph ph-shield-check" aria-hidden="true"></i> Solo se leen las conversaciones de tus publicaciones en Marketplace, no tus chats personales. Nada se envía sin que toques «Enviar».</p>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="/ui/mensajes.js"></script>
+<script src="/ui/nav.js"></script>
+</body>
+</html>

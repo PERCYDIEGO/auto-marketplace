@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es-PE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar · Auto Marketplace</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/ui/estilo.css">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<script>try{var t=localStorage.getItem("am-tema");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+  .entrar { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+  .entrar .card { width: min(400px, 100%); }
+  .entrar .marca { margin: 0; padding: 24px; border-bottom: 1px solid var(--border); }
+  .entrar .marca small { display: block; }
+  .entrar form { display: grid; gap: 16px; padding: 24px; }
+  .entrar .campo { display: grid; gap: 8px; font-weight: 600; font-size: 14px; }
+  .entrar .input { min-height: 44px; font-size: 16px; } /* 16px: iOS no hace zoom */
+  .entrar .clave { position: relative; }
+  .entrar .clave .input { width: 100%; padding-right: 92px; }
+  .entrar .ver { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 0 12px; font-size: 14px; }
+  .entrar .msg { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; padding: 12px 16px; border-radius: var(--radius-sm); font-weight: 600; font-size: 14px; }
+  .entrar .msg i { font-size: 18px; flex: none; margin-top: 1px; }
+  .entrar .msg-error { background: var(--danger-soft); color: var(--danger); }
+  .entrar .msg-info { background: var(--info-soft); color: var(--info); }
+  .entrar .btn-primary { min-height: 44px; width: 100%; }
+  .entrar .nota { font-size: 13px; color: var(--text-3); }
+</style>
+</head>
+<body>
+<main class="entrar">
+  <div class="card">
+    <div class="marca">
+      <span class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor"><path d="M232 96a7.9 7.9 0 0 0-.3-2.2l-14.3-50.2A16.1 16.1 0 0 0 202 32H54a16.1 16.1 0 0 0-15.4 11.6L24.3 93.8A7.9 7.9 0 0 0 24 96v16a40 40 0 0 0 16 32v64a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16v-64a40 40 0 0 0 16-32Zm-16 16a24 24 0 0 1-48 0v-8h48ZM54 48h148l11.4 40H42.6Zm98 56v8a24 24 0 0 1-48 0v-8Zm-112 8v-8h48v8a24 24 0 0 1-48 0Zm160 96H56v-57.1a40.1 40.1 0 0 0 40-14.9 40 40 0 0 0 64 0 40.1 40.1 0 0 0 40 14.9Z"/></svg>
+      </span>
+      <div><b>Auto Marketplace</b><small>Entra para ver tu inventario</small></div>
+    </div>
+    <form method="post" action="/entrar">
+      {{mensaje}}
+      <label class="campo">Correo
+        <input class="input" type="email" name="correo" autocomplete="username" inputmode="email" required value="{{correo}}" {{foco_correo}} {{invalido}}>
+      </label>
+      <label class="campo">Contraseña
+        <span class="clave">
+          <input class="input" type="password" name="clave" id="clave" autocomplete="current-password" required {{foco_clave}} {{invalido}}>
+          <button type="button" class="btn btn-ghost ver" id="ver" aria-controls="clave" aria-pressed="false">Mostrar</button>
+        </span>
+      </label>
+      <button type="submit" class="btn btn-primary">Entrar</button>
+      <p class="nota">La sesión dura 30 días en este equipo. ¿Olvidaste tu contraseña? Pídesela a Percy.</p>
+    </form>
+  </div>
+</main>
+<script>
+  document.getElementById("ver").onclick = function () {
+    var c = document.getElementById("clave"), ver = c.type === "password";
+    c.type = ver ? "text" : "password"; this.textContent = ver ? "Ocultar" : "Mostrar";
+    this.setAttribute("aria-pressed", String(ver)); c.focus();
+  };
+</script>
+</body>
+</html>

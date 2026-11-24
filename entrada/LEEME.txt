@@ -1,0 +1,14 @@
+CARGA SIN ABRIR LA PÁGINA
+=========================
+Crea aquí una carpeta por prenda (el nombre que quieras), con:
+  - descripcion.txt  → la descripción, como la dirías por WhatsApp
+  - las fotos (JPG o PNG; la primera por orden alfabético es la portada)
+
+Ejemplo:
+  entrada\polo-negro\descripcion.txt
+  entrada\polo-negro\01.jpg
+  entrada\polo-negro\02.jpg
+
+Al abrir PUBLICAR_COLA.bat (o "Publicar la cola" en la página) cada carpeta
+se convierte en prenda, entra a la cola y se publica. Las carpetas ya
+importadas se mueven a entrada\_importadas.

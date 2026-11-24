@@ -1,0 +1,377 @@
+"""Mensajes de compradores de Marketplace: se leen y se responden desde la página /mensajes.
+
+Facebook no tiene API para el Messenger de una cuenta personal, así que el bot (con Chrome oculto)
+abre la bandeja de VENTA de Marketplace (solo conversaciones de tus prendas, nunca tus chats
+personales), lee cada conversación y envía las respuestas que TÚ escribiste en la página.
+Nada se envía solo: cada respuesta sale de un «Enviar» tuyo, una sola vez.
+
+Archivos (carpeta mensajes/, fuera de git):
+  conversaciones.json  {clave: {comprador, titulo, vista, hora, mensajes: [...], leido_en, ...}}
+  salida.json          [{id, clave, texto, estado: pendiente|enviando|enviado|error, creado, detalle}]
+  estado.json          {revisado, error}   (última revisión de la bandeja)
+
+    >>> leer_etiquetas(["Presionar Enter, Mensaje enviado jueves 21:59 por Claudia: ¿Sigue disponible?",
+    ...                 "Presionar Enter, Mensaje enviado: jueves 21:59 por: Claudia",
+    ...                 "Presionar Enter, Mensaje enviado 7:22 am por Tú: Sí. ¿Te interesa?"])
+    [{'yo': False, 'de': 'Claudia', 'cuando': 'jueves 21:59', 'texto': '¿Sigue disponible?'}, {'yo': True, 'de': 'Tú', 'cuando': '7:22 am', 'texto': 'Sí. ¿Te interesa?'}]
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import almacen
+from ficha import _sin_tildes
+
+RAIZ = Path(__file__).resolve().parent
+CARPETA = RAIZ / "mensajes"
+CONVERSACIONES = CARPETA / "conversaciones.json"
+SALIDA = CARPETA / "salida.json"
+ESTADO = CARPETA / "estado.json"
+CADA_MINUTOS = 10          # revisión automática mientras la página Mensajes está abierta
+VENCE_HORAS = 12           # una respuesta que no se pudo enviar en 12 h ya no se envía (quedó vieja)
+MAX_TEXTO = 1000
+if not almacen.nube.activa():  # en la nube los .json van a Supabase (en Vercel el disco es de solo lectura)
+    CARPETA.mkdir(exist_ok=True)
+
+_ETIQUETA = re.compile(r"^Presionar Enter, Mensaje enviado (?!:)(.+?) por (.+?): (.+)$", re.S)
+# Avisos de Facebook dentro del chat: no son mensajes de nadie.
+_SISTEMA = re.compile(r"(inició este chat|está esperando tu respuesta|started this chat|is waiting for your response)\.?$", re.I)
+
+
+def _ahora() -> str:
+    return almacen.ahora()
+
+
+def clave(comprador: str, titulo: str) -> str:
+    return hashlib.sha1(f"{comprador.strip()}|{titulo.strip()}".encode("utf-8")).hexdigest()[:12]
+
+
+def leer_etiquetas(etiquetas: list[str]) -> list[dict]:
+    """Mensajes a partir de las etiquetas de accesibilidad del chat de Facebook."""
+    salida = []
+    for e in etiquetas:
+        m = _ETIQUETA.match((e or "").strip())
+        if not m:
+            continue
+        cuando, de, texto = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+        if _SISTEMA.search(texto):
+            continue
+        salida.append({"yo": de in ("Tú", "You"), "de": de, "cuando": cuando, "texto": texto})
+    return salida
+
+
+def leer_fila(texto: str) -> dict | None:
+    """Fila de la bandeja «Karla /   / · Casaca Zara · talla M / Hola… / 7:22 am» → {comprador, titulo, vista, hora}."""
+    lineas = [x.strip() for x in (texto or "").replace("\xa0", " ").split("\n")]
+    lineas = [x for x in lineas if x]
+    if len(lineas) < 2:
+        return None
+    comprador = lineas[0]
+    i = next((n for n, x in enumerate(lineas[1:], 1) if x.startswith("·")), None)
+    if i is None:
+        return None
+    titulo = lineas[i].lstrip("· ").strip()
+    resto = lineas[i + 1:]
+    vista = resto[0] if resto else ""
+    hora = resto[1] if len(resto) > 1 else ""
+    return {"comprador": comprador, "titulo": titulo, "vista": vista, "hora": hora}
+
+
+# ------------------------------------------------------------------ almacenamiento
+def conversaciones() -> dict:
+    return almacen.leer_json(CONVERSACIONES, {}) or {}
+
+
+def salida() -> list[dict]:
+    return almacen.leer_json(SALIDA, []) or []
+
+
+def estado() -> dict:
+    return almacen.leer_json(ESTADO, {}) or {}
+
+
+def _guardar(ruta: Path, datos) -> None:
+    if not almacen.nube.activa():
+        CARPETA.mkdir(exist_ok=True)
+    almacen.escribir_json(ruta, datos)
+
+
+def guardar_estado(**datos) -> None:
+    with almacen.candado(ESTADO):
+        e = estado()
+        e.update(datos)
+        _guardar(ESTADO, e)
+
+
+def actualizar_fila(fila: dict, orden: int = 0) -> tuple[str, bool]:
+    """Guarda lo que se ve en la bandeja. Devuelve (clave, cambió) — si cambió hay que abrir el chat."""
+    k = clave(fila["comprador"], fila["titulo"])
+    with almacen.candado(CONVERSACIONES):
+        todas = conversaciones()
+        c = todas.get(k) or {"comprador": fila["comprador"], "titulo": fila["titulo"], "mensajes": [], "creado": _ahora()}
+        firma = f"{fila.get('vista', '')}|{fila.get('hora', '')}"
+        cambio = c.get("firma") != firma or not c.get("leido_en")
+        c.update(vista=fila.get("vista", ""), hora=fila.get("hora", ""), firma=firma, visto_en=_ahora(), orden=orden)
+        todas[k] = c
+        _guardar(CONVERSACIONES, todas)
+    return k, cambio
+
+
+def guardar_mensajes(k: str, mensajes: list[dict]) -> None:
+    if not mensajes:
+        return
+    with almacen.candado(CONVERSACIONES):
+        todas = conversaciones()
+        c = todas.get(k)
+        if c is None:
+            return
+        antes = c.get("mensajes") or []
+        # Facebook solo muestra lo último del chat: se suman los nuevos sin perder los que ya teníamos.
+        if antes:
+            # El mayor final de lo guardado que coincide con el inicio de lo que se ve ahora = lo que ya teníamos.
+            par = lambda xs: [(m["de"], m["texto"]) for m in xs]  # noqa: E731
+            solape = next((n for n in range(min(len(antes), len(mensajes)), 0, -1)
+                           if par(antes[-n:]) == par(mensajes[:n])), 0)
+            mensajes = antes + mensajes[solape:]
+        nuevos = len(mensajes) - len(antes)
+        c["mensajes"] = mensajes[-200:]
+        c["leido_en"] = _ahora()
+        if nuevos > 0 and not mensajes[-1]["yo"]:
+            c["nuevo_en"] = _ahora()
+        todas[k] = c
+        _guardar(CONVERSACIONES, todas)
+
+
+def marcar_vista(k: str) -> None:
+    """La persona abrió la conversación en la página: ya no cuenta como nueva."""
+    with almacen.candado(CONVERSACIONES):
+        todas = conversaciones()
+        if k in todas:
+            todas[k]["abierta_en"] = _ahora()
+            _guardar(CONVERSACIONES, todas)
+
+
+def por_responder(c: dict) -> bool:
+    m = c.get("mensajes") or []
+    return bool(m) and not m[-1]["yo"]
+
+
+def sin_leer(c: dict) -> bool:
+    return por_responder(c) and (c.get("nuevo_en") or "") > (c.get("abierta_en") or "")
+
+
+# ------------------------------------------------------------------ cola de envío
+def encolar(k: str, texto: str) -> dict:
+    texto = re.sub(r"[ \t]+", " ", (texto or "").strip())[:MAX_TEXTO]
+    if not texto:
+        raise ValueError("Escribe la respuesta.")
+    if k not in conversaciones():
+        raise ValueError("No encuentro esa conversación.")
+    item = {"id": uuid.uuid4().hex[:10], "clave": k, "texto": texto, "estado": "pendiente", "creado": _ahora(), "detalle": ""}
+    with almacen.candado(SALIDA):
+        cola = salida()
+        # La misma respuesta dos veces seguidas (doble toque, Ctrl+Enter repetido) se encola una sola vez.
+        igual = next((x for x in cola if x["clave"] == k and x["texto"] == texto
+                      and x["estado"] in ("pendiente", "enviando")), None)
+        if igual:
+            return igual
+        cola.append(item)
+        _guardar(SALIDA, cola[-300:])
+    return item
+
+
+def cancelar(item_id: str) -> bool:
+    """Solo se cancela lo que el bot aún no tomó (ver tomar)."""
+    with almacen.candado(SALIDA):
+        cola = salida()
+        antes = len(cola)
+        cola = [x for x in cola if not (x["id"] == item_id and x["estado"] == "pendiente")]
+        _guardar(SALIDA, cola)
+    return len(cola) < antes
+
+
+def descartar(item_id: str) -> bool:
+    """Quita de la vista un envío que falló o quedó sin confirmar (ya lo revisaste)."""
+    with almacen.candado(SALIDA):
+        cola = salida()
+        antes = len(cola)
+        cola = [x for x in cola if not (x["id"] == item_id and x["estado"] in ("error", "sin_confirmar"))]
+        _guardar(SALIDA, cola)
+    return len(cola) < antes
+
+
+def tomar(item_id: str) -> dict | None:
+    """El bot reserva la respuesta justo antes de escribirla: pendiente → enviando, de forma atómica.
+    None si mientras tanto la cancelaste (o ya la tomó otro): entonces NO se envía."""
+    with almacen.candado(SALIDA):
+        cola = salida()
+        for x in cola:
+            if x["id"] == item_id and x["estado"] == "pendiente":
+                x.update(estado="enviando", detalle="", actualizado=_ahora())
+                _guardar(SALIDA, cola)
+                return x
+    return None
+
+
+def marcar(item_id: str, estado_: str, detalle: str = "", **extra) -> None:
+    with almacen.candado(SALIDA):
+        cola = salida()
+        for x in cola:
+            if x["id"] == item_id:
+                x.update(estado=estado_, detalle=detalle, actualizado=_ahora(), **extra)
+        _guardar(SALIDA, cola)
+
+
+SIN_CONFIRMAR = ("Puede que sí haya salido: Facebook no lo confirmó. Mira la conversación en Marketplace "
+                 "antes de escribirla de nuevo.")
+
+
+def confirmar_por_lectura(k: str) -> None:
+    """Tras leer el chat: un envío sin confirmar cuyo texto ya aparece como tuyo (más veces que antes) se da por enviado."""
+    c = conversaciones().get(k) or {}
+    for x in salida():
+        if x["clave"] != k or x["estado"] != "sin_confirmar":
+            continue
+        veces = sum(1 for m in c.get("mensajes") or [] if m["yo"] and m["texto"] == x["texto"])
+        if veces > int(x.get("veces_antes") or 0):
+            marcar(x["id"], "enviado")
+
+
+def reparar_atascados(navegador_ocupado: bool) -> None:
+    """Un «enviando» de un proceso que murió (PC suspendida, Chrome cerrado) pasa a «sin confirmar»."""
+    if navegador_ocupado:
+        return
+    limite = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds")
+    for x in salida():
+        if x["estado"] == "enviando" and (x.get("actualizado") or x["creado"]) < limite:
+            marcar(x["id"], "sin_confirmar", SIN_CONFIRMAR)
+
+
+def pendientes(k: str | None = None) -> list[dict]:
+    """Respuestas por enviar (las vencidas se marcan como error: no se envía algo que escribiste hace un día)."""
+    limite = (datetime.now() - timedelta(hours=VENCE_HORAS)).isoformat(timespec="seconds")
+    salida_ = []
+    for x in salida():
+        if x["estado"] != "pendiente" or (k and x["clave"] != k):
+            continue
+        if x["creado"] < limite:
+            marcar(x["id"], "error", f"No se pudo enviar en {VENCE_HORAS} h: ya no se envía. Escríbela de nuevo si aún sirve.")
+            continue
+        salida_.append(x)
+    return salida_
+
+
+# ------------------------------------------------------------------ prenda y respuestas sugeridas
+def prenda_de(titulo: str, prendas: list[dict] | None = None) -> dict | None:
+    t = _sin_tildes((titulo or "").lower()).strip()
+    for p in prendas if prendas is not None else almacen.todas():
+        pt = _sin_tildes(str((p.get("ficha") or {}).get("titulo", "")).lower()).strip()
+        if pt and (pt == t or pt.startswith(t[:40]) or t.startswith(pt[:40])):
+            return p
+    return None
+
+
+def _datos(prenda: dict | None, cfg: dict) -> dict:
+    f = (prenda or {}).get("ficha") or {}
+    v = cfg.get("vendedor") or {}
+    zona = (v.get("zona") or cfg.get("ubicacion_marketplace") or "").strip()
+    return {"precio": int(f.get("precio") or 0), "zona": zona, "whatsapp": (v.get("whatsapp") or "").strip(),
+            "horario": (v.get("horario") or "").strip(), "vendida": (prenda or {}).get("estado") in ("vendido", "por_quitar"),
+            "delivery": (cfg.get("texto_delivery") or "").strip() if cfg.get("delivery") else "",
+            "tallas": (f.get("datos") or {}).get("tallas") or []}
+
+
+def rapidas(prenda: dict | None, cfg: dict) -> list[dict]:
+    """Botones de respuesta rápida con los datos de la prenda y de Ajustes (solo los que se pueden llenar)."""
+    d = _datos(prenda, cfg)
+    r = []
+    if d["vendida"]:
+        r.append({"t": "Ya se vendió", "texto": "Hola, gracias por escribir. Lo siento, esa prenda ya se vendió."})
+    else:
+        r.append({"t": "Sí, disponible", "texto": "Hola, sí, todavía está disponible. ¿Te interesa?"})
+    if d["precio"]:
+        r.append({"t": f"Precio S/ {d['precio']}", "texto": f"El precio es S/ {d['precio']}."})
+    if d["zona"]:
+        r.append({"t": "Dónde entrego", "texto": f"Entrego en {d['zona']}" + (f", {d['horario']}" if d["horario"] else "") + "."})
+    if d["delivery"]:
+        r.append({"t": "Delivery", "texto": d["delivery"] + "."})
+    if d["whatsapp"]:
+        r.append({"t": "Mi WhatsApp", "texto": f"Escríbeme al WhatsApp {d['whatsapp']} y coordinamos."})
+    r.append({"t": "Gracias", "texto": "¡Gracias! Cualquier consulta me escribes."})
+    return r
+
+
+def sugerir(c: dict, prenda: dict | None, cfg: dict) -> str:
+    """Borrador de respuesta según lo que preguntó el comprador (tú lo revisas antes de enviar). '' si no hace falta."""
+    if not por_responder(c):
+        return ""
+    d = _datos(prenda, cfg)
+    if d["vendida"]:
+        return "Hola, gracias por escribir. Lo siento, esa prenda ya se vendió."
+    # Solo lo que escribió el comprador desde tu última respuesta.
+    suyos = []
+    for m in reversed(c.get("mensajes") or []):
+        if m["yo"]:
+            break
+        suyos.append(m["texto"])
+    pregunta = _sin_tildes(" ".join(suyos).lower())
+    partes = []
+    if re.search(r"precio|cuanto|cuesta|ultimo|rebaja|descuento|menos", pregunta) and d["precio"]:
+        partes.append(f"El precio es S/ {d['precio']}.")
+    if re.search(r"talla|medida|mide", pregunta) and d["tallas"]:
+        partes.append(f"Es talla {', '.join(d['tallas'])}.")
+    if re.search(r"donde|entrega|recojo|envio|delivery|ubicacion|zona|distrito", pregunta):
+        if d["zona"]:
+            partes.append(f"Entrego en {d['zona']}" + (f", {d['horario']}" if d["horario"] else "") + ".")
+        if d["delivery"]:
+            partes.append(d["delivery"] + ".")
+    if re.search(r"disponible|sigue|todavia|aun (la|lo) tienes|available", pregunta) or not partes:
+        partes.insert(0, "Hola, sí, todavía está disponible.")
+        if len(partes) == 1:
+            partes.append("¿Te interesa?")
+    else:
+        partes.insert(0, "Hola.")
+    return " ".join(partes)
+
+
+def para_pagina(cfg: dict) -> dict:
+    """Todo lo que muestra /mensajes: conversaciones (con su prenda, sugerencia y envíos) y estado."""
+    prendas = almacen.todas()
+    cola = salida()
+    convs = []
+    for k, c in conversaciones().items():
+        p = prenda_de(c.get("titulo", ""), prendas)
+        foto = ""
+        if p:
+            fotos = almacen.fotos(p["id"])
+            foto = f"/foto/{p['id']}/{fotos[0].name}" if fotos else ""
+        envios = [x for x in cola if x["clave"] == k and x["estado"] != "enviado"]
+        convs.append({"clave": k, "comprador": c.get("comprador", ""), "titulo": c.get("titulo", ""),
+                      "vista": c.get("vista", ""), "hora": c.get("hora", ""), "mensajes": c.get("mensajes") or [],
+                      "por_responder": por_responder(c), "sin_leer": sin_leer(c), "nuevo_en": c.get("nuevo_en") or "",
+                      "visto_en": c.get("visto_en") or "", "foto": foto, "orden": int(c.get("orden") or 0),
+                      "prenda": {"id": p["id"], "precio": (p.get("ficha") or {}).get("precio"), "estado": p.get("estado"),
+                                 "url": p.get("url") or ""} if p else None,
+                      "envios": envios, "rapidas": rapidas(p, cfg), "sugerida": sugerir(c, p, cfg)})
+    # Primero las que esperan tu respuesta; dentro, en el orden de la bandeja de Facebook (la más reciente arriba).
+    convs.sort(key=lambda x: (not x["por_responder"], x["orden"]))
+    return {"conversaciones": convs, "estado": estado(),
+            "sin_leer": sum(1 for x in convs if x["sin_leer"]), "por_responder": sum(1 for x in convs if x["por_responder"])}
+
+
+def toca_revisar(cfg: dict, ahora: datetime | None = None) -> bool:
+    """¿Ya pasaron CADA_MINUTOS desde la última revisión y estamos en horario?"""
+    ahora = ahora or datetime.now()
+    ritmo = cfg.get("ritmo") or {}
+    if not int(ritmo.get("hora_desde", 8)) <= ahora.hour < int(ritmo.get("hora_hasta", 21)):
+        return False
+    ultima = estado().get("revisado") or ""
+    try:
+        return datetime.fromisoformat(ultima) < ahora - timedelta(minutes=CADA_MINUTOS)
+    except ValueError:
+        return True

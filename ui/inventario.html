@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es-PE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventario · Auto Marketplace</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/ui/estilo.css">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+</head>
+<body>
+<a class="sr saltar" href="#contenido">Ir al inventario</a>
+<header class="top">
+  <div class="marca">
+    <span class="logo" aria-hidden="true"><i class="ph-bold ph-storefront"></i></span>
+    <div><b>Auto Marketplace</b><small>Lee tus fotos de Drive, tú apruebas y se publica</small></div>
+  </div>
+  <nav class="nav" aria-label="Secciones">
+    <a href="/"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
+    <a href="/inventario" aria-current="page"><i class="ph ph-package" aria-hidden="true"></i><span>Inventario</span></a>
+    <a href="/mensajes"><i class="ph ph-chats-circle" aria-hidden="true"></i><span>Mensajes</span><b class="nav-num" data-nav-num hidden></b></a>
+  </nav>
+  <span class="estado-pub" id="estado-pub" aria-live="polite"><span class="punto"></span><span id="estado-txt">En espera</span></span>
+  <button type="button" class="btn btn-ghost btn-icon" id="tema" aria-label="Cambiar tema claro u oscuro"><i class="ph ph-moon"></i></button>
+</header>
+
+<main class="page" id="contenido">
+  <h1 class="sr">Inventario</h1>
+
+  <section class="resumen" aria-label="Resumen del inventario">
+    <div class="dato"><span>Por aprobar</span><b id="r-cola">—</b><small id="r-cola-txt"></small></div>
+    <div class="dato"><span>Publicadas</span><b id="r-pub">—</b><small id="r-pub-valor"></small></div>
+    <div class="dato"><span>Vendidas</span><b id="r-vend">—</b><small id="r-vend-valor"></small></div>
+  </section>
+
+  <div class="aviso aviso-info" id="pendientes" hidden>
+    <i class="ph ph-arrows-clockwise" aria-hidden="true"></i>
+    <div><b id="pend-t">Cambios por aplicar en Marketplace</b><p id="pend-p">Se hace solo en los próximos 15 minutos, si la computadora está prendida. ¿No quieres esperar?</p></div>
+    <button type="button" class="btn btn-sm btn-primary" id="aplicar"><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i>Hacerlo ahora</button>
+  </div>
+
+  <section class="card" aria-labelledby="t-inv">
+    <div class="card-head">
+      <div><h2 id="t-inv">Prendas</h2><p>Revisa y aprueba lo que llega de Drive. Nada se publica sin tu aprobación. Si la vendes, márcala y se quita de Marketplace.</p></div>
+      <div class="acc"><button type="button" class="btn btn-sm" id="mercado" hidden aria-describedby="mercado-ayuda"><i class="ph ph-storefront" aria-hidden="true"></i><span id="mercado-txt">Buscar precios</span></button><span class="sr" id="mercado-ayuda">Busca cuánto piden en Marketplace Lima por prendas parecidas y te propone ese precio con un descuento. También se hace solo antes de publicar.</span><label class="buscar"><i class="ph ph-magnifying-glass" aria-hidden="true"></i><span class="sr">Buscar prenda</span><input class="input" id="buscar" type="search" placeholder="Buscar prenda" autocomplete="off"></label></div>
+    </div>
+    <div class="filtros" role="group" aria-label="Filtrar" id="filtros"></div>
+    <p class="sr" role="status" id="inv-estado"></p>
+    <ul class="lista inv" id="lista"><li><span class="hint">Cargando…</span></li></ul>
+  </section>
+</main>
+
+<dialog id="dlg-vendida" aria-labelledby="dv-t">
+  <form method="dialog">
+    <div class="card-head"><div><h2 id="dv-t">¿La vendiste?</h2><p id="dv-p"></p></div></div>
+    <div class="card-body"><div class="mp"><div class="mp-img" id="dv-img"></div><div><div class="mp-precio" id="dv-precio"></div><div class="mp-titulo" id="dv-titulo"></div></div></div></div>
+    <div class="acciones">
+      <button type="submit" class="btn btn-primary" value="si"><i class="ph ph-check" aria-hidden="true"></i>Sí, vendida</button>
+      <button type="submit" class="btn" value="no" autofocus>Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="/ui/inventario.js"></script>
+<script src="/ui/nav.js"></script>
+</body>
+</html>

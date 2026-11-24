@@ -1,0 +1,247 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const soles = n => "S/ " + Number(n || 0).toLocaleString("es-PE");
+const st = { convs: [], sel: null, borradores: {}, firma: "", publicador: null, estado: {}, cada: 10,
+  revisando: 0, vioRevision: false, enviando: false, error: false };
+
+/* ---------- utilidades (mismas que el inventario) ---------- */
+function toast(msg, icon = "check-circle") {
+  const t = document.createElement("div"); t.className = "toast";
+  t.innerHTML = `<i class="ph ph-${icon}" aria-hidden="true"></i><span></span>`;
+  t.children[1].textContent = msg;
+  setTimeout(() => t.remove(), 6500);
+  $("toasts").append(t);
+}
+const REMOTO = !["127.0.0.1", "localhost"].includes(location.hostname);
+async function api(url, cuerpo) {
+  const op = cuerpo === undefined ? { cache: "no-store" }
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
+  const r = await fetch(url, op);
+  if (r.status === 401 && REMOTO) { location.href = "/entrar?vencio=1"; throw new Error("Tu sesión terminó."); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Revisa que el programa siga abierto.");
+  return j;
+}
+function aplicarTema(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  const oscuro = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  $("tema").querySelector("i").className = "ph ph-" + (oscuro ? "sun" : "moon");
+}
+try { aplicarTema(localStorage.getItem("am-tema")); } catch { aplicarTema(null); }
+$("tema").onclick = () => {
+  const oscuro = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const nuevo = oscuro ? "light" : "dark"; aplicarTema(nuevo);
+  try { localStorage.setItem("am-tema", nuevo); } catch {}
+};
+const haceCuanto = s => {
+  if (!s) return "";
+  const min = Math.round((Date.now() - new Date(s).getTime()) / 60000);
+  return min < 1 ? "hace un momento" : min < 60 ? `hace ${min} min` : new Date(s).toLocaleString("es-PE", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+};
+const conv = k => st.convs.find(c => c.clave === k);
+const esMovil = () => matchMedia("(max-width: 760px)").matches;
+const corto = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
+
+/* ---------- lista ---------- */
+function etiquetaFila(c) {
+  if (c.envios.some(x => x.estado === "error")) return `<span class="tag t-error"><i class="ph-fill ph-warning-circle" aria-hidden="true"></i>No se envió</span>`;
+  if (c.envios.some(x => x.estado === "sin_confirmar")) return `<span class="tag t-error"><i class="ph ph-question" aria-hidden="true"></i>Revisar envío</span>`;
+  if (c.envios.length) return `<span class="tag t-enviando"><i class="ph ph-clock" aria-hidden="true"></i>Enviando</span>`;
+  if (c.por_responder) return `<span class="tag t-resp">Por responder</span>`;
+  return "";
+}
+function pintarLista() {
+  const ul = $("convs");
+  if (!st.convs.length) {
+    ul.innerHTML = `<li class="vacio"><i class="ph ph-tray" aria-hidden="true"></i><b>Todavía no hay mensajes</b><span>Cuando un comprador te escriba por Marketplace, aparece aquí.</span></li>`;
+    return;
+  }
+  ul.innerHTML = st.convs.map(c => {
+    const ult = c.mensajes[c.mensajes.length - 1];
+    const vista = ult ? (ult.yo ? "Tú: " : "") + ult.texto : c.vista;
+    const tag = etiquetaFila(c);
+    return `<li><button type="button" class="conv${c.sin_leer ? " nueva" : ""}" data-k="${esc(c.clave)}"${c.clave === st.sel ? ' aria-current="true"' : ""}>
+      ${c.foto ? `<img src="${esc(c.foto)}" alt="" loading="lazy">` : `<span class="sin-foto"><i class="ph ph-t-shirt" aria-hidden="true"></i></span>`}
+      <span class="conv-txt">
+        <span class="conv-arriba"><b>${esc(c.comprador)}</b>${tag || `<small>${esc(c.hora)}</small>`}</span>
+        <span class="conv-prenda">${esc(c.titulo)}</span>
+        <span class="conv-vista">${c.sin_leer ? '<span class="sr">Mensaje nuevo: </span>' : ""}${esc(vista)}</span>
+      </span></button></li>`;
+  }).join("");
+}
+
+/* ---------- conversación ---------- */
+const burbuja = m => `<li class="burb ${m.yo ? "yo" : "ellos"}"><span class="sr">${m.yo ? "Tú" : esc(m.de)}:</span><p>${esc(m.texto)}</p><small>${esc(m.cuando)}</small></li>`;
+const ESTADO_ENVIO = {
+  pendiente: ["clock", "Se envía en la próxima revisión (unos minutos)"],
+  enviando: ["circle-notch", "Enviando…"],
+  error: ["warning-circle", "No se envió"],
+  sin_confirmar: ["question", "Sin confirmar"],
+};
+function enviosHtml(c) {
+  return c.envios.map(x => {
+    const [ic, txt] = ESTADO_ENVIO[x.estado] || ESTADO_ENVIO.pendiente;
+    let botones = "";
+    if (x.estado === "pendiente") botones = `<button type="button" class="btn btn-ghost btn-xs" data-cancelar="${esc(x.id)}">Cancelar</button>`;
+    if (x.estado === "error") botones = `<button type="button" class="btn btn-ghost btn-xs" data-reusar="${esc(x.id)}">Escribirla de nuevo</button><button type="button" class="btn btn-ghost btn-xs" data-descartar="${esc(x.id)}">Quitar aviso</button>`;
+    if (x.estado === "sin_confirmar") botones = `<button type="button" class="btn btn-ghost btn-xs" data-descartar="${esc(x.id)}">Ya lo revisé</button>`;
+    return `<li class="burb yo envio e-${esc(x.estado)}"><p>${esc(x.texto)}</p>
+      <small><i class="ph ph-${ic}" aria-hidden="true"></i>${txt}</small>
+      ${x.detalle && x.estado !== "pendiente" ? `<span class="envio-det">${esc(x.detalle)}</span>` : ""}
+      ${botones ? `<span class="envio-ops">${botones}</span>` : ""}</li>`;
+  }).join("");
+}
+const vacioHilo = () => `<li class="hint">Aún no leí esta conversación: aparece en la próxima revisión (cada ${st.cada} min).</li>`;
+
+function pintarHilo(nueva = false) {
+  const c = conv(st.sel), panel = $("panel-hilo");
+  $("chat").classList.toggle("viendo", !!c);
+  if (!c) {
+    panel.dataset.k = "";
+    panel.innerHTML = `<div class="vacio"><i class="ph ph-chats-circle" aria-hidden="true"></i><b>Elige una conversación</b><span>Aquí ves lo que te escribió el comprador y le respondes.</span></div>`;
+    return;
+  }
+  if (!nueva && panel.dataset.k === c.clave && panel.querySelector(".burbujas")) {
+    // Misma conversación: se AGREGAN solo los mensajes nuevos (el lector de pantalla no relee todo)
+    // y no se toca el cuadro donde estás escribiendo.
+    const log = panel.querySelector(".burbujas"), caja = panel.querySelector(".hilo-scroll");
+    const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 40;
+    const ya = Number(log.dataset.n || 0);
+    if (c.mensajes.length > ya && ya > 0) log.insertAdjacentHTML("beforeend", c.mensajes.slice(ya).map(burbuja).join(""));
+    else if (c.mensajes.length !== ya) log.innerHTML = c.mensajes.map(burbuja).join("") || vacioHilo();
+    log.dataset.n = c.mensajes.length;
+    const env = panel.querySelector(".envios"), nuevoEnv = enviosHtml(c);
+    if (env.dataset.f !== nuevoEnv) { env.innerHTML = nuevoEnv; env.dataset.f = nuevoEnv; }
+    const rap = panel.querySelector(".rapidas"), nuevoRap = rapidasHtml(c);
+    if (rap.dataset.f !== nuevoRap) { rap.innerHTML = nuevoRap; rap.dataset.f = nuevoRap; }
+    if (abajo) caja.scrollTop = caja.scrollHeight;
+    return;
+  }
+  const p = c.prenda;
+  const info = p ? `${soles(p.precio)}${p.estado === "vendido" || p.estado === "por_quitar" ? " · vendida" : ""}` : "";
+  panel.dataset.k = c.clave;
+  const rap = rapidasHtml(c), env = enviosHtml(c);
+  panel.innerHTML = `
+    <div class="hilo-cab">
+      <button type="button" class="btn btn-ghost btn-icon volver" id="volver" aria-label="Volver a la lista"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
+      ${c.foto ? `<img src="${esc(c.foto)}" alt="">` : ""}
+      <div class="hilo-tit"><h2 id="hilo-t">${esc(c.comprador)}</h2><p>${esc(c.titulo)}${info ? ` · <b>${info}</b>` : ""}</p></div>
+      ${p && p.url ? `<a class="btn btn-sm btn-ghost" href="${esc(p.url)}" target="_blank" rel="noopener" title="Ver publicación"><i class="ph ph-arrow-square-out" aria-hidden="true"></i><span class="txt-largo">Ver publicación</span><span class="sr"> (se abre en otra pestaña)</span></a>` : ""}
+    </div>
+    <div class="hilo-scroll">
+      <ol class="burbujas" role="log" aria-labelledby="hilo-t" tabindex="0" data-n="${c.mensajes.length}">${c.mensajes.map(burbuja).join("") || vacioHilo()}</ol>
+      <ul class="envios" aria-live="polite" aria-label="Tus respuestas por enviar">${env}</ul>
+    </div>
+    <form class="redactar" id="redactar">
+      <div class="rapidas" role="group" aria-label="Respuestas rápidas">${rap}</div>
+      <label class="sr" for="texto">Tu respuesta a ${esc(c.comprador)}</label>
+      <div class="redactar-fila">
+        <textarea class="textarea" id="texto" rows="1" maxlength="1000" placeholder="Escribe tu respuesta…" aria-describedby="redactar-ayuda">${esc(st.borradores[c.clave] || "")}</textarea>
+        <button type="submit" class="btn btn-primary" id="enviar"><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i><span>Enviar</span></button>
+      </div>
+      <p class="hint" id="redactar-ayuda">Se envía en unos minutos. Deja el programa abierto hasta que diga «Enviado».<span class="solo-teclado"> Ctrl + Enter también envía.</span></p>
+    </form>`;
+  panel.querySelector(".envios").dataset.f = env;
+  panel.querySelector(".rapidas").dataset.f = rap;
+  const caja = panel.querySelector(".hilo-scroll"); caja.scrollTop = caja.scrollHeight;
+}
+function rapidasHtml(c) {
+  const sug = c.sugerida ? `<button type="button" class="chip-btn sugerida" data-texto="${esc(c.sugerida)}" aria-label="Usar respuesta sugerida: ${esc(c.sugerida)}"><i class="ph ph-lightbulb" aria-hidden="true"></i>«${esc(corto(c.sugerida, 28))}»</button>` : "";
+  return sug + c.rapidas.map(r => `<button type="button" class="chip-btn" data-texto="${esc(r.texto)}">${esc(r.t)}</button>`).join("");
+}
+
+function abrir(k, enfocar = true) {
+  st.sel = k;
+  const c = conv(k);
+  pintarLista(); pintarHilo(true);
+  if (c && c.sin_leer) { c.sin_leer = false; api("/api/mensajes/vista", { clave: k }).catch(() => {}); pintarLista(); }
+  if (enfocar) (esMovil() ? $("volver") : $("texto"))?.focus();
+}
+
+/* ---------- datos ---------- */
+function pintarEstado() {
+  const e = st.estado, pub = st.publicador, revisando = pub?.modo === "mensajes";
+  $("estado-pub").classList.toggle("activo", !!pub);
+  const apagada = !pub && !revisando && window.PC_APAGADA; if (apagada) $("estado-pub").classList.add("activo");
+  $("estado-txt").textContent = apagada ? "PC apagada" : revisando ? "Revisando mensajes…" : pub ? "Publicando ahora…" : "En espera";
+  $("revisado").textContent = revisando ? "Revisando tus mensajes…"
+    : pub ? "El navegador está ocupado publicando: reviso los mensajes al terminar."
+    : e.revisado ? `Revisado ${haceCuanto(e.revisado)} · se revisa solo cada ${st.cada} min` : "Aún no se revisó la bandeja.";
+  $("revisar").disabled = !!pub || !!st.revisando;
+  $("msj-error").hidden = !e.error; $("msj-error-txt").textContent = e.error || "";
+}
+async function cargar(nueva = false) {
+  try {
+    const j = await api("/api/mensajes");
+    st.publicador = j.publicador; st.estado = j.estado || {}; st.cada = j.cada_minutos || 10; st.error = false;
+    // «Revisar ahora» se reactiva cuando termina la revisión (o al minuto si nunca arrancó).
+    if (st.publicador?.modo === "mensajes") st.vioRevision = true;
+    if (st.revisando && ((st.vioRevision && !st.publicador) || Date.now() - st.revisando > 60000)) { st.revisando = 0; st.vioRevision = false; }
+    pintarEstado();
+    const firma = JSON.stringify(j.conversaciones);
+    if (firma === st.firma && !nueva) return;
+    st.firma = firma; st.convs = j.conversaciones;
+    if (!st.sel && !esMovil() && st.convs.length) st.sel = st.convs[0].clave;
+    if (st.sel && !conv(st.sel)) st.sel = null;
+    pintarLista(); pintarHilo(nueva);
+    const n = j.sin_leer || 0;
+    document.title = (n ? `(${n}) ` : "") + "Mensajes · Auto Marketplace";
+    document.querySelectorAll("[data-nav-num]").forEach(b => { b.hidden = !n; b.textContent = n; b.setAttribute("aria-label", `${n} sin leer`); });
+  } catch (e) {
+    if (!st.error) { st.error = true; $("revisado").textContent = "No pude conectar con el programa. Revisa que siga abierto."; }
+  }
+}
+
+/* ---------- eventos ---------- */
+$("convs").onclick = e => { const b = e.target.closest("[data-k]"); if (b) abrir(b.dataset.k); };
+$("panel-hilo").addEventListener("click", async e => {
+  const t = e.target.closest("button"); if (!t) return;
+  if (t.id === "volver") { const k = st.sel; st.sel = null; pintarLista(); pintarHilo(); document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus(); return; }
+  if (t.dataset.texto !== undefined) {
+    const ta = $("texto"), actual = ta.value.trim();
+    ta.value = actual && !actual.includes(t.dataset.texto) ? `${actual} ${t.dataset.texto}` : t.dataset.texto;
+    st.borradores[st.sel] = ta.value; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    return;
+  }
+  if (t.dataset.cancelar || t.dataset.descartar) {
+    t.disabled = true;
+    try {
+      if (t.dataset.cancelar) { await api("/api/mensajes/cancelar", { id: t.dataset.cancelar }); toast("Cancelada: no se envía."); }
+      else await api("/api/mensajes/descartar", { id: t.dataset.descartar });
+    } catch (err) { toast(err.message, "warning"); }
+    await cargar(); $("texto")?.focus(); return;
+  }
+  if (t.dataset.reusar) {
+    const x = conv(st.sel)?.envios.find(v => v.id === t.dataset.reusar);
+    if (x) { $("texto").value = x.texto; st.borradores[st.sel] = x.texto; $("texto").focus(); }
+  }
+});
+$("panel-hilo").addEventListener("input", e => { if (e.target.id === "texto") st.borradores[st.sel] = e.target.value; });
+$("panel-hilo").addEventListener("keydown", e => {
+  if (e.target.id === "texto" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("redactar").requestSubmit(); }
+});
+$("panel-hilo").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (st.enviando) return;  // doble toque o Ctrl+Enter repetido: una sola respuesta
+  const ta = $("texto"), texto = ta.value.trim(), k = st.sel, b = $("enviar");
+  if (!texto) { toast("Escribe la respuesta o toca una respuesta rápida.", "warning"); ta.focus(); return; }
+  st.enviando = true; b.disabled = true; b.setAttribute("aria-busy", "true");
+  try {
+    const j = await api("/api/mensajes/enviar", { clave: k, texto });
+    const ta2 = $("texto");
+    if (ta2 && ta2.value.trim() === texto) { ta2.value = ""; delete st.borradores[k]; }  // lo escrito mientras tanto no se borra
+    toast(window.PC_APAGADA ? "Lista. Se enviará cuando tu PC esté prendida." : j.ocupado ? "Lista. Sale en cuanto el navegador termine de publicar." : "Lista. Sale en unos minutos.");
+    await cargar(); $("texto")?.focus();
+  } catch (err) { toast(err.message, "warning"); }
+  finally { st.enviando = false; const b2 = $("enviar"); if (b2) { b2.disabled = false; b2.removeAttribute("aria-busy"); } }
+});
+$("revisar").onclick = async () => {
+  st.revisando = Date.now(); st.vioRevision = false; pintarEstado();
+  try { await api("/api/mensajes/revisar", {}); toast(window.PC_APAGADA ? "Tu PC revisará los mensajes cuando esté prendida." : "Revisando tus mensajes (tarda unos 20 segundos)."); }
+  catch (err) { st.revisando = 0; toast(err.message, "warning"); }
+  pintarEstado(); setTimeout(cargar, 1500);
+};
+
+cargar(true);
+setInterval(() => { if (!document.hidden) cargar(); }, 8000);

@@ -1,0 +1,516 @@
+"""Publica en Facebook Marketplace las prendas en cola, una por una, con pausas.
+
+    python publicar_marketplace.py                 # publica la cola (estado en_cola)
+    python publicar_marketplace.py --ids ID1,ID2   # solo esas prendas
+    python publicar_marketplace.py --revisar --ids ID  # llena el formulario y NO publica
+    python publicar_marketplace.py --login         # solo iniciar sesión en Facebook
+    python publicar_marketplace.py --importar      # pasa las carpetas de entrada/ a la cola
+    python publicar_marketplace.py --precios       # precio de mercado de lo que espera aprobación
+    python publicar_marketplace.py --mensajes      # lee la bandeja de Marketplace y envía tus respuestas
+
+Cuida la cuenta: pausa al azar entre artículos, tope por día y horario (config.json > ritmo).
+Si Facebook pide verificar la cuenta, se detiene y deja el resto en cola.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import random
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import almacen
+import ficha as fichas
+from marketplace_bot import BotMarketplace, ErrorMarketplace, ErrorSesion, ErrorSinConfirmar
+
+RAIZ = Path(__file__).resolve().parent
+LOGS = RAIZ / "logs"
+ESTADO = LOGS / "publicador.json"
+ENTRADA = RAIZ / "entrada"
+
+
+def log(texto: str) -> None:
+    linea = f"[{datetime.now():%H:%M:%S}] {texto}"
+    print(linea, flush=True)
+    LOGS.mkdir(exist_ok=True)
+    with open(LOGS / "publicador.log", "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d} {linea}\n")
+
+
+TURNO = LOGS / "navegador.lock"
+
+
+def _vivo(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return False
+        codigo = ctypes.c_ulong()
+        ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(codigo))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return codigo.value == 259
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def tomar_turno() -> bool:
+    """Candado del navegador (un solo proceso con el perfil de Facebook). Atómico: O_CREAT|O_EXCL.
+    Si el dueño del candado ya murió, se libera y se reintenta."""
+    import atexit
+    LOGS.mkdir(exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(TURNO, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                dueño = int(TURNO.read_text().strip() or 0)
+            except (OSError, ValueError):
+                dueño = 0
+            if _vivo(dueño):
+                return False
+            try:
+                TURNO.unlink()
+            except OSError:
+                return False
+            continue
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        atexit.register(soltar_turno)
+        return True
+    return False
+
+
+def soltar_turno() -> None:
+    try:
+        if int(TURNO.read_text().strip() or 0) == os.getpid():
+            TURNO.unlink()
+    except (OSError, ValueError):
+        pass
+
+
+def estado(**datos) -> None:
+    almacen.escribir_json(ESTADO, {"pid": os.getpid(), "actualizado": almacen.ahora(), **datos})
+
+
+def corriendo() -> dict | None:
+    """Estado del publicador si su proceso sigue vivo."""
+    datos = almacen.leer_json(ESTADO) or {}
+    pid = int(datos.get("pid") or 0)
+    if not pid or datos.get("terminado"):
+        return None
+    if os.name == "nt":
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return None
+        codigo = ctypes.c_ulong()
+        ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(codigo))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return datos if codigo.value == 259 else None
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return None
+    return datos
+
+
+def pendientes_entrada() -> list[Path]:
+    if not ENTRADA.exists():
+        return []
+    return sorted(p for p in ENTRADA.iterdir() if p.is_dir() and not p.name.startswith("_"))
+
+
+def importar_entrada() -> int:
+    """entrada/<cualquier nombre>/ con descripcion.txt y fotos JPG/PNG → prenda en cola."""
+    cfg = almacen.config()
+    hechas = 0
+    for c in pendientes_entrada():
+        txt = c / "descripcion.txt"
+        imgs = sorted(p for p in c.iterdir() if p.suffix.lower() in almacen.EXT_FOTO)
+        if not txt.is_file() or not imgs:
+            log(f"[entrada] {c.name}: falta descripcion.txt o fotos, se salta.")
+            continue
+        texto = txt.read_text(encoding="utf-8-sig").strip()
+        f = fichas.generar(texto, cfg)
+        errores = fichas.validar(f)
+        if errores:
+            log(f"[entrada] {c.name}: {' '.join(errores)} Corrige descripcion.txt.")
+            continue
+        import fotos as fotos_mod
+        lista = [(f"{i:02d}.jpg", fotos_mod.normalizar(p.read_bytes())) for i, p in enumerate(imgs[:10], 1)]
+        d = almacen.crear(texto, f, lista)
+        almacen.poner_estado(d["id"], "en_cola", "importada de entrada/")
+        hecha = c.with_name("_importadas")
+        hecha.mkdir(exist_ok=True)
+        c.rename(hecha / f"{c.name}-{d['id']}")
+        log(f"[entrada] {c.name} → en cola: {f['titulo']}")
+        hechas += 1
+    return hechas
+
+
+def ya_esta(titulo: str, texto_publicadas: str) -> bool:
+    """True si el título ya aparece en «Tus publicaciones» (Facebook a veces lo corta: basta el inicio)."""
+    t = " ".join(titulo.lower().split())
+    return len(t) >= 8 and t[:40] in texto_publicadas
+
+
+def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> None:
+    """Quita de Marketplace las vendidas y edita los precios cambiados. Un fallo no frena el resto."""
+    for p in quitar:
+        f = p["ficha"]
+        log(f"✕ {f['titulo']}: vendida, se quita de Marketplace")
+        try:
+            bot.quitar_publicacion(p.get("url", ""), f["titulo"])
+            almacen.poner_estado(p["id"], "vendido", "quitada de Marketplace", vendido=p.get("vendido") or almacen.ahora())
+            log("   ✓ Quitada.")
+        except ErrorSesion:
+            raise
+        except (ErrorMarketplace, OSError, RuntimeError) as exc:
+            bot.captura(almacen.carpeta(p["id"]) / "error.png")
+            almacen.actualizar(p["id"], lambda d: d.update(detalle=f"no se pudo quitar: {exc}"))
+            log(f"   ✗ {exc} Se reintenta en la próxima corrida.")
+        time.sleep(random.uniform(10, 25))
+    for p in precios:
+        f = p["ficha"]
+        log(f"$ {f['titulo']}: actualizando precio a S/ {f['precio']}")
+        try:
+            bot.cambiar_precio(p.get("url", ""), f["titulo"], f["precio"], f.get("descripcion", ""))
+            almacen.actualizar(p["id"], lambda d: (d.pop("precio_pendiente", None),
+                                                   d.update(detalle=f"precio actualizado a S/ {d['ficha']['precio']} en Marketplace")))
+            log("   ✓ Precio actualizado.")
+        except ErrorSesion:
+            raise
+        except (ErrorMarketplace, OSError, RuntimeError) as exc:
+            bot.captura(almacen.carpeta(p["id"]) / "error.png")
+            almacen.actualizar(p["id"], lambda d: d.update(detalle=f"no se pudo cambiar el precio: {exc}"))
+            log(f"   ✗ {exc} Se reintenta en la próxima corrida.")
+        time.sleep(random.uniform(10, 25))
+
+
+def reparar_trabadas() -> None:
+    """Una prenda quedó «publicando» porque el proceso murió (PC apagada, Chrome cerrado): vuelve a la cola.
+    No se duplica: antes de publicar se mira «Tus publicaciones» (ya_esta)."""
+    for p in almacen.todas():
+        if p.get("estado") == "publicando":
+            almacen.poner_estado(p["id"], "en_cola", "Se interrumpió la publicación. Antes de reintentar se revisa si ya salió.")
+            log(f"Reparada: «{p['ficha'].get('titulo', '')}» estaba trabada en «publicando»; vuelve a la cola.")
+
+
+def revisar_mensajes(max_abrir: int = 8) -> int:
+    """Lee la bandeja de VENTA de Marketplace (solo conversaciones de tus prendas) con Chrome oculto,
+    guarda los mensajes nuevos y envía las respuestas que escribiste en la página /mensajes.
+    Cada respuesta se reserva con mensajes.tomar() justo antes de escribirla (si la cancelaste, no sale)
+    y se intenta UNA vez: si Facebook no confirma, queda «sin confirmar» y nunca se reintenta sola."""
+    import mensajes as msj
+    estado(modo="mensajes", total=0, hechas=0)
+    enviados = 0
+    try:
+        with BotMarketplace(headless=True) as bot:
+            filas = bot.bandeja()
+            claves, abiertas = set(), 0
+            for orden, f in enumerate(filas):
+                k, cambio = msj.actualizar_fila(f, orden)
+                claves.add(k)
+                hay_envios = bool(msj.pendientes(k))
+                if not hay_envios and (not cambio or abiertas >= max_abrir):
+                    continue
+                abiertas += 1
+                try:
+                    msj.guardar_mensajes(k, msj.leer_etiquetas(bot.abrir_chat(f)))
+                    msj.confirmar_por_lectura(k)
+                except ErrorMarketplace as exc:
+                    log(f"   ✗ {f['comprador']}: {exc}")
+                    continue
+                # Se vuelve a leer la cola AHORA (pudiste cancelar mientras se abría el chat).
+                for x in msj.pendientes(k):
+                    if not msj.tomar(x["id"]):
+                        continue  # cancelada o tomada por otro: no se envía
+                    try:
+                        bot.enviar_en_chat(f, x["texto"])
+                        msj.marcar(x["id"], "enviado")
+                        enviados += 1
+                        log(f"   ✓ Respuesta enviada a {f['comprador']}.")
+                    except ErrorSinConfirmar as exc:
+                        msj.marcar(x["id"], "sin_confirmar", msj.SIN_CONFIRMAR, veces_antes=exc.veces_antes)
+                        log(f"   ? {f['comprador']}: Facebook no confirmó el envío.")
+                    except ErrorMarketplace as exc:  # no se llegó a pulsar Enter: no salió
+                        msj.marcar(x["id"], "error", str(exc))
+                        log(f"   ✗ No se envió a {f['comprador']}: {exc}")
+                    time.sleep(random.uniform(2, 4))
+                if hay_envios:
+                    try:
+                        msj.guardar_mensajes(k, msj.leer_etiquetas(bot.abrir_chat(f)))
+                        msj.confirmar_por_lectura(k)
+                    except ErrorMarketplace:
+                        pass
+                bot.cerrar_chats()
+                time.sleep(random.uniform(1.5, 3))
+            # Respuestas a conversaciones que ya no están en la bandeja.
+            for x in msj.pendientes():
+                if x["clave"] not in claves:
+                    msj.marcar(x["id"], "error", "La conversación ya no aparece en la bandeja de Marketplace. No se envió.")
+        msj.guardar_estado(revisado=almacen.ahora(), error="")
+        log(f"Mensajes: {len(filas)} conversación(es) revisadas, {enviados} respuesta(s) enviadas.")
+    except ErrorSesion as exc:
+        msj.guardar_estado(revisado=almacen.ahora(), error=f"{exc} Abre «Cargar prenda» y conecta Facebook de nuevo.")
+        log(f"✗ Mensajes: {exc}")
+    except ErrorMarketplace as exc:
+        msj.guardar_estado(revisado=almacen.ahora(), error=str(exc))
+        log(f"✗ Mensajes: {exc}")
+    finally:
+        estado(modo="mensajes", terminado=True, total=0, hechas=enviados)
+    return 0
+
+
+def buscar_precios(ids: list[str], maximo: int = 12) -> int:
+    """Busca en Marketplace Lima prendas parecidas a las que esperan aprobación y guarda el precio de mercado
+    (mediana − descuento) en cada una. Solo lee: no publica ni cambia nada en Facebook."""
+    import mercado
+    if ids:
+        prendas = [p for p in (almacen.leer(i) for i in ids) if p and mercado.consulta_de(p)]
+    else:
+        prendas = mercado.pendientes(almacen.todas())
+    prendas = prendas[:maximo]  # pocas búsquedas por vuelta: Facebook desconfía de quien busca sin parar
+    if not prendas:
+        log("Precios de mercado: no hay prendas por consultar.")
+        estado(modo="precios", terminado=True, total=0, hechas=0)
+        return 0
+    descuento = mercado.descuento()
+    total, hechas = len(prendas), 0
+    estado(modo="precios", total=total, hechas=0)
+    import tiendas
+    cache: dict[str, list[dict]] = {}  # «vestido zara» se busca una sola vez aunque haya 5 vestidos Zara
+    cache_tienda: dict[str, list[dict]] = {}
+    try:
+        with BotMarketplace() as bot:
+            bot.abrir()
+            for n, p in enumerate(prendas, 1):
+                consulta = mercado.consulta_de(p)
+                estado(modo="precios", total=total, hechas=hechas, actual=p["id"], titulo=p["ficha"].get("titulo", ""))
+                log(f"({n}/{total}) Precio de mercado: «{consulta}» — {p['ficha'].get('titulo', '')}")
+                try:
+                    if consulta not in cache:
+                        vistos = bot.buscar_marketplace(mercado.url_busqueda(consulta))
+                        time.sleep(random.uniform(8, 15))
+                        if mercado.es_nueva(p):
+                            # Búsquedas solo de ropa NUEVA (la primera trae casi todo usado): con 3 o más
+                            # anuncios de nuevas se compara solo con esas y la confianza sube con razón.
+                            for extra in (" nuevo", " con etiqueta"):
+                                urls = {m["url"] for m in vistos}
+                                vistos += [m for m in bot.buscar_marketplace(mercado.url_busqueda(consulta + extra))
+                                           if m["url"] not in urls]
+                                time.sleep(random.uniform(8, 15))
+                        cache[consulta] = vistos
+                except ErrorSesion as exc:
+                    log(f"   ✗ {exc} Se detiene la búsqueda.")
+                    break
+                except (ErrorMarketplace, OSError, RuntimeError) as exc:
+                    log(f"   ✗ {exc}")
+                    continue
+                r = mercado.calcular(cache[consulta], mercado.palabra_de(p), mercado.marca_de(p), descuento,
+                                     nueva=mercado.es_nueva(p))
+                r.update(consulta=consulta, fecha=almacen.ahora(), busqueda=mercado.url_busqueda(consulta),
+                         descuento=descuento)
+                # Precio NUEVO en tienda (Falabella): solo con marca; si no responde, se sigue sin él.
+                marca = mercado.marca_de(p)
+                if marca:
+                    try:
+                        if consulta not in cache_tienda:
+                            cache_tienda[consulta] = tiendas.buscar_falabella(consulta)
+                        r["tienda"] = tiendas.calcular(cache_tienda[consulta], mercado.palabra_de(p), marca)
+                        r["tienda"]["busqueda"] = tiendas.FALABELLA.format(q=consulta.replace(" ", "+"))
+                    except tiendas.ErrorTienda as exc:
+                        log(f"   (tienda) {exc}")
+                almacen.actualizar(p["id"], lambda d, r=r: d.update(mercado=r))
+                hechas += 1
+                t = r.get("tienda") or {}
+                log(f"   → {'S/ ' + str(r['precio']) if r['precio'] else 'sin suficientes parecidos'} "
+                    f"({r['n']} parecidos de {len(cache[consulta])} resultados)"
+                    + (f" · en tienda nuevo: mediana S/ {t['mediana']:g} ({t['n']})" if t.get("n", 0) >= tiendas.MIN_TIENDA else ""))
+    except ErrorMarketplace as exc:
+        log(f"✗ {exc}")
+    finally:
+        estado(modo="precios", terminado=True, total=total, hechas=hechas)
+    import precios as reglas
+    n = reglas.sincronizar()
+    log(f"Precios de mercado: {hechas} de {total} consultadas; {n} ficha(s) con el precio propuesto.")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ids", default="")
+    ap.add_argument("--revisar", action="store_true")
+    ap.add_argument("--login", action="store_true")
+    ap.add_argument("--importar", action="store_true")
+    ap.add_argument("--precios", action="store_true", help="busca el precio de mercado de las prendas por aprobar")
+    ap.add_argument("--mensajes", action="store_true", help="lee la bandeja de Marketplace y envía tus respuestas")
+    a = ap.parse_args()
+
+    otro = corriendo()
+    if (otro and int(otro.get("pid", 0)) != os.getpid()) or not tomar_turno():
+        log("Ya hay un publicador abierto. Ciérralo antes de abrir otro.")
+        return 2
+
+    reparar_trabadas()
+    if not a.login:
+        import cuenta_facebook
+        motivo = cuenta_facebook.hipertex_ocupado()
+        if motivo:
+            # Misma cuenta de Facebook: no se hace actividad a la vez que Hipertex (Facebook lo castiga).
+            log(f"Hipertex está usando la cuenta de Facebook ({motivo}). Lo hago en la próxima vuelta.")
+            estado(terminado=True, total=0, hechas=0, mensaje=f"esperando a Hipertex: {motivo}")
+            if a.mensajes:
+                import mensajes as msj
+                msj.guardar_estado(error="")
+            return 0
+
+    if a.mensajes:
+        return revisar_mensajes()
+    if a.precios:
+        return buscar_precios([x.strip() for x in a.ids.split(",") if x.strip()])
+
+    cfg = almacen.config()
+    ritmo = cfg.get("ritmo") or {}
+    if a.importar or not a.ids:
+        n = importar_entrada()
+        if n:
+            log(f"{n} prenda(s) importadas de entrada/.")
+        if a.importar:
+            return 0
+
+    if a.login:
+        estado(modo="login", total=0, hechas=0)
+        with BotMarketplace() as bot:
+            bot.abrir()
+            log("Sesión lista. Puedes cerrar esta ventana.")
+        estado(modo="login", terminado=True)
+        return 0
+
+    ids = [x.strip() for x in a.ids.split(",") if x.strip()]
+    if ids:
+        prendas = [almacen.leer(i) for i in ids]
+        prendas = [p for p in prendas if p and (a.revisar or p.get("estado") != "publicado")]
+    else:
+        prendas = [p for p in reversed(almacen.todas()) if p.get("estado") == "en_cola"]
+    # Ajustes de lo ya publicado (desde Inventario o Drive): vendidas que se quitan y precios cambiados.
+    # Se hacen a cualquier hora y no cuentan para el tope: no son publicaciones nuevas.
+    quitar = [] if (ids or a.revisar) else [p for p in almacen.todas() if p.get("estado") == "por_quitar"]
+    precios = [] if (ids or a.revisar) else [p for p in almacen.todas()
+                                             if p.get("precio_pendiente") and p.get("estado") == "publicado"]
+    if not prendas and not precios and not quitar:
+        log("No hay prendas para publicar.")
+        estado(terminado=True, total=0, hechas=0)
+        return 0
+
+    if a.revisar:
+        prendas = prendas[:1]
+    elif prendas:
+        hora = datetime.now().hour
+        desde, hasta = int(ritmo.get("hora_desde", 8)), int(ritmo.get("hora_hasta", 21))
+        cupo = int(ritmo.get("tope_diario", 8)) - almacen.publicadas_hoy()
+        if not desde <= hora < hasta:
+            log(f"Fuera del horario ({desde}:00 a {hasta}:00). Las prendas nuevas quedan en cola.")
+            for p in prendas:
+                if p["estado"] != "en_cola":
+                    almacen.poner_estado(p["id"], "en_cola", f"esperando horario {desde}:00–{hasta}:00")
+            prendas = []
+        elif cupo <= 0:
+            log("Ya se llegó al tope de hoy. Las prendas nuevas quedan en cola para mañana.")
+            prendas = []
+        else:
+            if len(prendas) > cupo:
+                log(f"Hoy quedan {cupo} publicaciones: el resto sigue en cola.")
+            prendas = prendas[:cupo]
+            for p in prendas:
+                if p["estado"] != "en_cola":
+                    almacen.poner_estado(p["id"], "en_cola", "")
+        if not prendas and not precios and not quitar:
+            estado(terminado=True, total=0, hechas=0, mensaje="fuera de horario o tope del día")
+            return 0
+
+    total, hechas = len(prendas), 0
+    estado(modo="revisar" if a.revisar else "publicar", total=total, hechas=0)
+    ubicacion = cfg.get("ubicacion_marketplace") or ""
+    try:
+        with BotMarketplace() as bot:
+            bot.abrir()
+            ajustar(bot, quitar, precios)
+            vistas = None if (a.revisar or not prendas) else bot.ya_publicadas()
+            for n, p in enumerate(prendas, 1):
+                pid, f = p["id"], p["ficha"]
+                if vistas and ya_esta(f.get("titulo", ""), vistas):
+                    almacen.poner_estado(pid, "publicado", "ya estaba en Marketplace: no se sube de nuevo",
+                                         publicado=almacen.ahora())
+                    log(f"({n}/{total}) {f.get('titulo')}: ya estaba publicada, se salta.")
+                    continue
+                errores = fichas.validar(f)
+                if errores:
+                    almacen.poner_estado(pid, "error", " ".join(errores))
+                    log(f"({n}/{total}) {f.get('titulo')}: {' '.join(errores)}")
+                    continue
+                log(f"({n}/{total}) {f['titulo']}")
+                estado(modo="revisar" if a.revisar else "publicar", total=total, hechas=hechas, actual=pid, titulo=f["titulo"])
+                if not a.revisar:
+                    almacen.poner_estado(pid, "publicando", "")
+                try:
+                    bot.llenar(f, almacen.fotos(pid), pid, ubicacion)
+                    if a.revisar:
+                        log("   Formulario lleno. Revísalo en el navegador: si está bien, pulsa Siguiente y Publicar tú.")
+                        log("   Cierra el navegador cuando termines.")
+                        almacen.actualizar(pid, lambda d: d.update(detalle="revisado en el navegador " + almacen.ahora()))
+                        estado(modo="revisar", total=1, hechas=0, actual=pid, titulo=f["titulo"], esperando=True)
+                        bot.esperar_cierre()
+                        break
+                    url = bot.publicar()
+                    url = bot.enlace_de(f["titulo"]) or url
+                    hechas += 1
+                    almacen.poner_estado(pid, "publicado", "publicado en Marketplace", publicado=almacen.ahora(), url=url)
+                    log(f"   ✓ Publicado. ({hechas}/{total})")
+                except ErrorSesion as exc:
+                    almacen.poner_estado(pid, "en_cola", str(exc))
+                    bot.captura(almacen.carpeta(pid) / "error.png")
+                    log(f"   ✗ {exc} Se detiene la tanda; el resto queda en cola.")
+                    break
+                except (ErrorMarketplace, OSError, RuntimeError) as exc:
+                    bot.captura(almacen.carpeta(pid) / "error.png")
+                    almacen.poner_estado(pid, "error", str(exc))
+                    log(f"   ✗ {exc}")
+                    campos = bot.sin_campos()
+                    if campos:
+                        log("   Campos que veo: " + ", ".join(campos))
+                if n < total and not a.revisar:
+                    espera = random.uniform(float(ritmo.get("pausa_min_minutos", 4)), float(ritmo.get("pausa_max_minutos", 9))) * 60
+                    sig = datetime.fromtimestamp(time.time() + espera)
+                    log(f"   Pausa de {espera / 60:.1f} min para cuidar la cuenta (sigue a las {sig:%H:%M}).")
+                    estado(modo="publicar", total=total, hechas=hechas, siguiente=sig.isoformat(timespec="seconds"))
+                    time.sleep(espera)
+    except Exception as exc:  # noqa: BLE001 - también si se cerró Chrome a mitad (error de Playwright)
+        texto = str(exc) if isinstance(exc, ErrorMarketplace) else "Se interrumpió por un error inesperado (detalle en logs/errores.log)."
+        log(f"✗ {texto}")
+        import traceback
+        with open(LOGS / "errores.log", "a", encoding="utf-8") as f:  # la causa real, para poder corregirla
+            f.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} publicar ===\n{traceback.format_exc()}")
+        for p in prendas:
+            d = almacen.leer(p["id"])
+            if d and d.get("estado") == "publicando":
+                # Pudo haber salido: la próxima vuelta revisa «Tus publicaciones» antes de subirla otra vez.
+                almacen.poner_estado(p["id"], "en_cola", texto + " Antes de reintentar se revisa si ya salió.")
+    finally:
+        estado(terminado=True, total=total, hechas=hechas)
+    log(f"Listo: {hechas} de {total} publicada(s).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

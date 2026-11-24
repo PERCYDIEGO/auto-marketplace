@@ -1,0 +1,30 @@
+{
+  "_nota": "Configuración de Auto Marketplace. Se edita también desde la página (Ajustes). Las pausas y el tope cuidan la cuenta: Facebook bloquea a quien publica muchos artículos seguidos.",
+  "vendedor": {
+    "nombre": "",
+    "whatsapp": "",
+    "zona": "",
+    "horario": ""
+  },
+  "carpeta_drive": "G:\\Mi unidad\\Market place\\Fotos\\Market place",
+  "ubicacion_marketplace": "San Juan de Lurigancho",
+  "categoria_unisex": "Ropa y calzado de mujer",
+  "incluir_whatsapp": true,
+  "delivery": false,
+  "texto_delivery": "Hacemos envíos a todo el Perú",
+  "pie": "",
+  "etiquetas_fijas": [
+    "ropa lima"
+  ],
+  "ritmo": {
+    "_nota": "Pausa al azar entre artículo y artículo (minutos), tope por día y horario permitido.",
+    "pausa_min_minutos": 4,
+    "pausa_max_minutos": 9,
+    "tope_diario": 8,
+    "hora_desde": 8,
+    "hora_hasta": 21
+  },
+  "descuento_mercado": 10,
+  "piso_tienda": 50,
+  "puerto": 8090
+}
