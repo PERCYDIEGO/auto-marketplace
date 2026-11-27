@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,11 @@ from fotos import lista_para_subir
 import almacen
 
 RAIZ = Path(__file__).resolve().parent
+HIPERTEX = RAIZ.parent / "hipertex"
+if str(HIPERTEX) not in sys.path:
+    sys.path.insert(0, str(HIPERTEX))
+from chrome_perfil import CACHE_MAX_BYTES, limpiar_cache, preparar_perfil
+
 PERFIL = RAIZ / "perfil_facebook"
 FB = "https://www.facebook.com/"
 CREAR = "https://www.facebook.com/marketplace/create/item"
@@ -73,15 +79,10 @@ class BotMarketplace:
     page: object = field(default=None, repr=False)
 
     def __enter__(self) -> "BotMarketplace":
-        PERFIL.mkdir(exist_ok=True)
-        for lock in PERFIL.glob("lockfile*"):
-            try:
-                lock.unlink()
-            except OSError:
-                pass
+        preparar_perfil(PERFIL)
         self._pw = sync_playwright().start()
         opciones = dict(user_data_dir=str(PERFIL), headless=self.headless, locale="es-PE", viewport=None,
-                        args=["--disable-blink-features=AutomationControlled", "--start-maximized"],
+                        args=["--disable-blink-features=AutomationControlled", "--start-maximized", f"--disk-cache-size={CACHE_MAX_BYTES}"],
                         ignore_default_args=["--enable-automation"])
         try:
             # Chrome instalado (no el Chromium de Playwright): Facebook lo trata como navegador normal
@@ -107,6 +108,9 @@ class BotMarketplace:
         finally:
             if self._pw is not None:
                 self._pw.stop()
+            liberado = limpiar_cache(PERFIL)
+            if liberado:
+                print(f"  [cache] {liberado / 1024 / 1024:.0f} MB liberados")
 
     # ------------------------------------------------------------ sesión
     def bloqueo(self) -> str:
