@@ -17,3 +17,5 @@ PENDIENTE: correos de Percy y esposa → crear usuarios Supabase + AM_CORREOS en
 2026-11-24 09:02 | opencode | Verificación: py_compile OK; 55 pruebas OK (excluidas las 2 de IaTests, que fallan por falta previa de 'anthropic'); no maté procesos ni reinicié el publicador. El cambio entra al próximo lanzamiento del publicador | - | -
 2026-11-24 09:06 | opencode | Corrección: con OK de Percy limpié ya la caché de perfil_facebook (599 MB) con 0 procesos matados; el publicador sigue sin reiniciar | - | -
 
+2026-11-27 06:35 | claude | Percy: «sube todo a GitHub». Commit de respaldo + push a main (sin fotos/videos ni logs) | todo el repo | -
+2026-11-29 19:45 | claude | Percy eligió alojar Hipertex Asistencia en ESTA base Supabase: se crearon tablas public.asis_* (RLS, anon sin permisos), funciones asis_es_admin/asis_guardar_boleta y bucket privado asistencia-documentos. No se tocaron candados/documentos/tareas, ni Auth, ni archivos del repo | base Supabase woybfjcvtlaikbkakaoi | migración en hipertex-asistencia/supabase/migrations
