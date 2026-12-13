@@ -19,3 +19,5 @@ PENDIENTE: correos de Percy y esposa → crear usuarios Supabase + AM_CORREOS en
 
 2026-11-27 06:35 | claude | Percy: «sube todo a GitHub». Commit de respaldo + push a main (sin fotos/videos ni logs) | todo el repo | -
 2026-11-29 19:45 | claude | Percy eligió alojar Hipertex Asistencia en ESTA base Supabase: se crearon tablas public.asis_* (RLS, anon sin permisos), funciones asis_es_admin/asis_guardar_boleta y bucket privado asistencia-documentos. No se tocaron candados/documentos/tareas, ni Auth, ni archivos del repo | base Supabase woybfjcvtlaikbkakaoi | migración en hipertex-asistencia/supabase/migrations
+2026-12-12 07:20 | opencode | Regla nueva de Percy: todo cambio web se muestra en Telegram @Pc_percy_bot con captura ANTES/DESPUES y el cambio marcado (1440x900 y 390x844). Anadida a AGENTS.md y COORDINACION_AGENTES.md; script herramientas\enviar_telegram.py; ejemplos enviados (3 formatos). | AGENTS.md, D:\proyectos\AGENTS.md, D:\proyectos\COORDINACION_AGENTES.md, herramientas\enviar_telegram.py | AGENTS.md.bak.20261212
+2026-12-13 18:36 | claude | Percy pidió subir todo a GitHub: commit de respaldo y push a main (sin fotos ni logs) | — | —
