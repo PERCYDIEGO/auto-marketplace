@@ -269,11 +269,14 @@ def pendientes(k: str | None = None) -> list[dict]:
 # ------------------------------------------------------------------ prenda y respuestas sugeridas
 def prenda_de(titulo: str, prendas: list[dict] | None = None) -> dict | None:
     t = _sin_tildes((titulo or "").lower()).strip()
+    parecida = None
     for p in prendas if prendas is not None else almacen.todas():
         pt = _sin_tildes(str((p.get("ficha") or {}).get("titulo", "")).lower()).strip()
-        if pt and (pt == t or pt.startswith(t[:40]) or t.startswith(pt[:40])):
+        if pt and pt == t:
             return p
-    return None
+        if pt and not parecida and (pt.startswith(t[:40]) or t.startswith(pt[:40])):
+            parecida = p
+    return parecida
 
 
 def _datos(prenda: dict | None, cfg: dict) -> dict:

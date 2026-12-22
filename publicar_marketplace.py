@@ -167,15 +167,36 @@ def importar_entrada() -> int:
 
 
 def ya_esta(titulo: str, texto_publicadas: str) -> bool:
-    """True si el título ya aparece en «Tus publicaciones» (Facebook a veces lo corta: basta el inicio)."""
+    """True si el título ya aparece en «Tus publicaciones», completo o cortado por Facebook con «…»."""
     t = " ".join(titulo.lower().split())
-    return len(t) >= 8 and t[:40] in texto_publicadas
+    if len(t) < 8:
+        return False
+    if t in texto_publicadas:
+        return True
+    for trozo in texto_publicadas.split("…")[:-1]:
+        i = trozo.rfind(t[:40])
+        if i >= 0 and t.startswith(trozo[i:].strip()):
+            return True
+    return False
+
+
+def titulo_repetido(p: dict) -> bool:
+    """True si otra prenda publicada tiene el mismo título: en Facebook no se sabría cuál es cuál."""
+    t = p["ficha"]["titulo"].lower()
+    return any(x["id"] != p["id"] and x.get("estado") in ("publicado", "por_quitar")
+               and str((x.get("ficha") or {}).get("titulo") or "").lower() == t for x in almacen.todas())
 
 
 def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> None:
     """Quita de Marketplace las vendidas y edita los precios cambiados. Un fallo no frena el resto."""
     for p in quitar:
         f = p["ficha"]
+        if titulo_repetido(p):
+            almacen.poner_estado(p["id"], "vendido", "Vendida, pero no se pudo quitar sola: otra prenda publicada tiene el mismo "
+                                 "título. Revisa «Tus publicaciones» y, si sigue ahí, quítala tú.",
+                                 vendido=p.get("vendido") or almacen.ahora())
+            log(f"✕ {f['titulo']}: vendida; hay otra con el mismo título, no se toca Marketplace.")
+            continue
         log(f"✕ {f['titulo']}: vendida, se quita de Marketplace")
         try:
             bot.quitar_publicacion(p.get("url", ""), f["titulo"])
@@ -192,6 +213,8 @@ def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> Non
         f = p["ficha"]
         log(f"$ {f['titulo']}: actualizando precio a S/ {f['precio']}")
         try:
+            if titulo_repetido(p) and not p.get("url"):
+                raise ErrorMarketplace("Otra prenda publicada tiene el mismo título y esta no tiene enlace guardado.")
             bot.cambiar_precio(p.get("url", ""), f["titulo"], f["precio"], f.get("descripcion", ""))
             almacen.actualizar(p["id"], lambda d: (d.pop("precio_pendiente", None),
                                                    d.update(detalle=f"precio actualizado a S/ {d['ficha']['precio']} en Marketplace")))

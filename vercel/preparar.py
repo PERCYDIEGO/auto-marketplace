@@ -13,7 +13,7 @@ SALIDA = AQUI / "publica"
 CODIGO = ["app.py", "almacen.py", "nube.py", "ia.py", "fichas_ui.py", "fotos.py", "limpiar_metadata.py", "ficha.py",
           "precios.py", "mercado.py", "mensajes.py", "tiendas.py", "monitor_sesion.py", "importar_drive.py", "revision_precio.py",
           "catalogo.py"]
-UI = [".html", ".css", ".js", ".svg", ".png"]
+UI = [".html", ".css", ".js", ".svg", ".png", ".json"]
 
 SALIDA.mkdir(exist_ok=True)
 for viejo in SALIDA.iterdir():

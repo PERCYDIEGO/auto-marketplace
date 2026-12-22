@@ -56,15 +56,25 @@ def tipo_de(d: dict) -> str:
 
 
 def sugerir(d: dict, inventario: list[dict] | None = None) -> dict:
-    """Precio propuesto + qué tan confiable es (1 a 5, ver confianza()).
-    Una prenda NUEVA no se propone por debajo del «piso_tienda» (50 %) de su precio nuevo en tienda."""
+    """Precio propuesto y su confianza. Sin comparables, una prenda nueva puede usar el piso de tienda."""
     s = _sugerir(d, inventario)          # aquí «precio» es el precio CONFIABLE (sin descuento)
+    debate = d.get("debate_precio") or {}
+    monto_debatido = int(debate.get("recomendado") or 0)
     s = _aplicar_piso_tienda(s, d)
     # Dos pasos separados: 1) precio confiable (lo que vale), 2) tu descuento (por prenda, o el de Ajustes).
     ref = int(s.get("precio") or 0)
     desc = descuento_de(d)
     s["referencia"], s["descuento"] = ref, desc
     s["precio"] = _redondear(ref * (1 - desc / 100)) if ref and desc else ref
+    if s.get("fuente") == "mercado" and monto_debatido > 0:
+        from revision_precio import fuentes
+        firma = fuentes(d)["firma"]
+        if firma and debate.get("firma") == firma:
+            s["ia_recomendado"] = monto_debatido
+            s["razon"] += f" Segunda opinión de las IA: S/ {monto_debatido}."
+            if abs(monto_debatido - s["precio"]) > s["precio"] * 0.25:
+                s["razon"] += " Difiere mucho del mercado: revísalo."
+                s["revisar_ia"] = True
     if s.get("precio"):
         s["confianza"], s["confianza_razon"] = confianza(s, d)
     return s
@@ -110,12 +120,16 @@ def _aplicar_piso_tienda(s: dict, d: dict) -> dict:
     t = tienda_de(d)
     if not t or not mercado.es_nueva(d):
         return s
-    pct = piso_tienda()
-    piso = _redondear(float(t["mediana"]) * pct / 100)
     s = dict(s)
     s["tienda"] = t
-    nota = (f"Nueva en {t.get('tienda', 'tienda')} cuesta de S/ {t['min']} a S/ {t['max']} "
-            f"(la mitad, menos de S/ {round(t['mediana'])}); no se propone menos del {pct:g} %: S/ {piso}.")
+    referencia = (f"Nueva en {t.get('tienda', 'tienda')} cuesta de S/ {t['min']} a S/ {t['max']} "
+                  f"(la mitad, menos de S/ {round(t['mediana'])})")
+    if s.get("fuente") == "mercado" or (d.get("sugerido_manual") or {}).get("precio"):  # la foto manda sobre la tienda
+        s["razon"] = f"{s.get('razon', '')} {referencia} como referencia.".strip()
+        return s
+    pct = piso_tienda()
+    piso = _redondear(float(t["mediana"]) * pct / 100)
+    nota = f"{referencia}; no se propone menos del {pct:g} %: S/ {piso}."
     if int(s.get("precio") or 0) < piso:
         antes = int(s.get("precio") or 0)
         s.update(precio=piso, fuente="tienda", min=piso, max=max(int(t["max"]), piso),

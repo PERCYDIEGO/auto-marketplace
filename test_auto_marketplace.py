@@ -727,6 +727,51 @@ class AutomaticoTests(unittest.TestCase):
         self.assertTrue(pm.ya_esta("Casaca acolchada corta Zara rosada para mujer · talla M", texto))
         self.assertFalse(pm.ya_esta("Abrigo largo Zara rojo para mujer", texto))
         self.assertFalse(pm.ya_esta("Polo", "polo negro"))  # títulos muy cortos no cuentan
+        # otra prenda con el mismo título más su código no es la misma publicación
+        largo = "Vestido de satén para mujer · talla única"
+        self.assertFalse(pm.ya_esta(largo + " · 042", largo.lower() + " s/ 90 activo"))
+        self.assertTrue(pm.ya_esta(largo + " · 042", largo.lower() + " · 042 s/ 90 activo"))
+        self.assertFalse(pm.ya_esta(largo + " · 042", largo.lower() + " · 022 s/ 90 activo polo largo… s/ 20"))
+
+    def test_titulo_repetido_no_toca_otra_publicacion(self):
+        import publicar_marketplace as pm
+        f = {"titulo": "Vestido para mujer · talla única", "precio": 90, "descripcion": "Vestido"}
+        a, b = (almacen.crear("Vestido", dict(f), [])["id"] for _ in range(2))
+        almacen.poner_estado(a, "publicado", url="https://www.facebook.com/marketplace/item/1")
+        almacen.poner_estado(b, "por_quitar")
+        bot = mock.Mock()
+        with mock.patch.object(pm, "log", lambda m: None), mock.patch.object(pm.time, "sleep", lambda s: None):
+            pm.ajustar(bot, [almacen.leer(b)], [])
+            bot.quitar_publicacion.assert_not_called()
+            self.assertEqual(almacen.leer(b)["estado"], "vendido")
+            self.assertIn("no se pudo quitar", almacen.leer(b)["detalle"])
+            almacen.poner_estado(a, "por_quitar")
+            pm.ajustar(bot, [almacen.leer(a)], [])  # ya no hay otra publicada igual
+            bot.quitar_publicacion.assert_called_once()
+
+    def test_titulo_unico_al_aprobar(self):
+        import app
+        igual = "Vestido para mujer Zara · talla S"
+        d = {"codigo_prenda": "Prenda 071", "ficha": {"titulo": igual}}
+        otra = [{"ficha": {"titulo": igual}}]
+        self.assertEqual(app._titulo_unico(d, igual, []), igual)
+        nuevo = app._titulo_unico(d, igual, otra)
+        self.assertEqual(nuevo, igual + " · 071")
+        self.assertEqual(app._titulo_unico(d, nuevo, otra), nuevo)  # no se repite el código
+        self.assertEqual(app._titulo_unico({**d, "ficha": {"titulo": nuevo}}, igual, []), nuevo)  # segundo celular sin recargar
+        self.assertLessEqual(len(app._titulo_unico(d, "x" * 100, [{"ficha": {"titulo": "x" * 100}}])), 99)
+
+    def test_acceso_remoto_deja_pasar_solo_los_recursos_de_entrar(self):
+        import app
+        with mock.patch.object(app.nube, "remoto", return_value=True):
+            c = app.app.test_client()
+            for ruta in ("/ui/tema.js", "/ui/icon.svg", "/manifest.json", "/service-worker.js"):
+                r = c.get(ruta)
+                self.assertEqual(r.status_code, 200, ruta)
+                r.close()
+            for ruta in ("/", "/inventario", "/vender", "/ui/inventario.js"):
+                self.assertEqual(c.get(ruta).location, "/entrar", ruta)
+            self.assertEqual(c.get("/api/catalogo").status_code, 401)
 
     def test_zip_en_descargas_se_lee_una_vez(self):
         import zipfile

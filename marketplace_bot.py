@@ -437,8 +437,8 @@ class BotMarketplace:
             el = self.page.get_by_text(titulo, exact=True)
             if not el.count():
                 el = self.page.get_by_text(titulo[:40])
-            if not el.count():
-                return ""
+                if el.count() != 1:  # ninguna, o varias parecidas: mejor sin enlace que con el de otra prenda
+                    return ""
             el.first.click()
             _pausa(3, 5)
             ids = re.findall(r"marketplace/item/(\d+)", self.page.content())

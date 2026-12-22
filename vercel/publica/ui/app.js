@@ -1,8 +1,9 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const MAX_FOTOS = 10, MAX_MB = 15;
-const st = { fotos: [], fotos_rol: [], tags: [], tocado: new Set(), editando: null, opciones: null, prendas: [], filtro: "todas", publicador: null };
+const MAX_FOTOS = 1, MAX_MB = 15;
+const st = { fotos: [], fotos_rol: [], tags: [], tocado: new Set(), editando: null, opciones: null, prendas: [], filtro: "todas", publicador: null, captura_id: null, subiendo: false, subida_pendiente: Promise.resolve() };
+let configuracionInicial = Promise.resolve();
 
 /* ---------- utilidades ---------- */
 function toast(msg, icon = "check-circle", fijo = false) {
@@ -43,6 +44,7 @@ async function api(url, cuerpo, metodo) {
   const op = cuerpo === undefined ? { method: metodo || "GET", cache: "no-store" }
     : cuerpo instanceof FormData ? { method: "POST", body: cuerpo }
     : { method: metodo || "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
+  if (op.method === "GET" && typeof AbortSignal.timeout === "function") op.signal = AbortSignal.timeout(10000);
   const r = await fetch(url, op);
   if (r.status === 401 && REMOTO) { location.href = "/entrar?vencio=1"; throw new Error("Tu sesión terminó."); }
   if (r.status === 413) throw new Error("Las fotos pesan mucho para subirlas juntas. Sube menos fotos a la vez.");
@@ -54,18 +56,6 @@ const soles = n => n ? "S/ " + Number(n).toLocaleString("es-PE") : "S/ —";
 const fecha = s => s ? new Date(s).toLocaleString("es-PE", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
 function ocupado(btn, si) { btn.disabled = si; si ? btn.setAttribute("aria-busy", "true") : btn.removeAttribute("aria-busy"); }
 
-/* ---------- tema ---------- */
-function aplicarTema(t) {
-  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  const oscuro = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  $("tema").querySelector("i").className = "ph ph-" + (oscuro ? "sun" : "moon");
-}
-try { aplicarTema(localStorage.getItem("am-tema")); } catch { aplicarTema(null); }
-$("tema").onclick = () => {
-  const oscuro = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  const nuevo = oscuro ? "light" : "dark"; aplicarTema(nuevo);
-  try { localStorage.setItem("am-tema", nuevo); } catch {}
-};
 
 /* ---------- fotos ---------- */
 // Rol de cada foto: la primera siempre es la portada; las demás pueden marcarse
@@ -74,15 +64,38 @@ const ROLES = [["", "Normal"], ["etiqueta", "Etiqueta"], ["acabado", "Detalle"],
 function alinearRoles() {
   st.fotos_rol = st.fotos.map((_, i) => i === 0 ? "portada" : (ROLES.some(([k]) => k === st.fotos_rol[i]) ? st.fotos_rol[i] : ""));
 }
+async function subirFotosAlInstante(nuevas) {
+  if (!nuevas.length) return;
+  st.subida_pendiente = st.subida_pendiente.then(async () => {
+    st.subiendo = true;
+    try {
+      const fd = new FormData(); nuevas.forEach(f => fd.append("fotos", f.file));
+      const url = st.captura_id ? "/api/capturas/" + st.captura_id + "/fotos" : "/api/capturas";
+      const j = await api(url, fd);
+      st.captura_id = j.id;
+      toast("Foto" + (nuevas.length > 1 ? "s" : "") + " cargada" + (nuevas.length > 1 ? "s" : "") + " en la nube.", "cloud-arrow-up");
+    } catch (e) {
+      toast("La foto quedó en el celular, pero no se pudo cargar: " + e.message, "warning-circle", true);
+    } finally { st.subiendo = false; }
+  });
+  return st.subida_pendiente;
+}
 function agregarFotos(lista) {
+  if (st.quitanda) return;
   const validas = [...lista].filter(f => /^image\/(png|jpeg)$/.test(f.type));
   if (validas.length < lista.length) toast("Solo fotos JPG o PNG.", "warning");
   const ok = validas.filter(f => f.size <= MAX_MB * 1048576);
   if (ok.length < validas.length) toast(`Algunas fotos pasan de ${MAX_MB} MB y no se agregaron.`, "warning");
   const libres = MAX_FOTOS - st.fotos.length;
-  if (ok.length > libres) toast(`Marketplace acepta ${MAX_FOTOS} fotos: se agregaron ${Math.max(0, libres)}.`, "warning");
-  ok.slice(0, Math.max(0, libres)).forEach(f => st.fotos.push({ file: f, url: URL.createObjectURL(f) }));
+  if (ok.length > libres) toast("Carga una sola imagen final editada con Gemini por prenda.", "warning");
+  const nuevas = ok.slice(0, Math.max(0, libres)).map(f => ({ file: f, url: URL.createObjectURL(f) }));
+  nuevas.forEach(f => st.fotos.push(f));
   pintarFotos();
+  const foto = nuevas[0];
+  subirFotosAlInstante(nuevas).then(async () => {
+    await configuracionInicial;
+    if (foto && !st.editando && st.fotos[0] === foto) describirFotosConIA(true);
+  });
 }
 function pintarFotos() {
   const editando = st.editando;
@@ -90,38 +103,72 @@ function pintarFotos() {
   if (!editando) alinearRoles();
   const selRol = i => `<select class="rol-sel" data-rol="${i}" aria-label="Qué muestra la foto ${i + 1}">${ROLES.map(([k, n]) => `<option value="${k}"${st.fotos_rol[i] === k ? " selected" : ""}>${n}</option>`).join("")}</select>`;
   $("fotos").innerHTML = fotos.map((f, i) => `<div class="foto"><img src="${esc(f.url)}" alt="Foto ${i + 1}">${i === 0 ? '<span class="portada">Portada</span>' : (editando ? "" : selRol(i))}${editando ? "" : `<button type="button" class="quitar" data-i="${i}" aria-label="Quitar foto ${i + 1}"><i class="ph ph-x" aria-hidden="true"></i></button>`}</div>`).join("");
-  $("n-fotos").textContent = `${fotos.length} de ${MAX_FOTOS}`;
+  $("n-fotos").textContent = fotos.length ? "imagen lista" : "sin imagen";
   $("drop").hidden = !!editando;
-  $("describir").hidden = !!editando || !fotos.length; $("ia-ayuda").hidden = $("describir").hidden;
+  $("rehacer").disabled = !!editando || !fotos.length || !!st.leyendo;
+  $("ia-ayuda").hidden = !!editando || !fotos.length;
   $("mp-img").innerHTML = fotos[0] ? `<img src="${esc(fotos[0].url)}" alt="">` : '<i class="ph ph-image" aria-hidden="true"></i>';
 }
-$("fotos").addEventListener("click", e => {
+$("fotos").addEventListener("click", async e => {
   const b = e.target.closest("button[data-i]"); if (!b) return;
-  const i = +b.dataset.i;
-  const [f] = st.fotos.splice(i, 1); st.fotos_rol.splice(i, 1); URL.revokeObjectURL(f.url); pintarFotos();
-  ($("fotos").querySelector("button") || $("drop")).focus();
+  if (st.quitanda) return;
+  st.quitanda = true;
+  ocupado(b, true);
+  try {
+    await st.subida_pendiente;
+    if (st.captura_id) await api(`/api/inventario/${st.captura_id}`, { accion: "descartar" });
+    limpiar();
+    $("drop").focus();
+  } catch (e) {
+    toast("No se pudo quitar el borrador: " + e.message, "warning-circle", true);
+    ocupado(b, false);
+  } finally { st.quitanda = false; }
 });
 $("fotos").addEventListener("change", e => {
   const s = e.target.closest("select[data-rol]"); if (s) st.fotos_rol[+s.dataset.rol] = s.value;
 });
-$("describir").onclick = async () => {
+
+async function describirFotosConIA(automatico = false) {
+  const foto = st.fotos[0];
+  if (!foto || st.leyendo || st.quitanda) return;
+  await configuracionInicial;
+  if (st.fotos[0] !== foto || st.leyendo || st.quitanda) return;
   if (!st.opciones?.ia) {
-    toast(st.opciones?.ia_motor === "claude" ? "Primero pega tu clave de Claude en Ajustes." : "No encuentro Hermes en esta PC. Revisa Ajustes.", "sparkle");
-    abrirAjustes(); setTimeout(() => $(st.opciones?.ia_motor === "claude" ? "aj-clave" : "aj-motor").focus(), 50); return;
+    if (automatico) {
+      toast("Imagen cargada. El lector de IA no está disponible en este momento.", "sparkle", true);
+      return;
+    }
+    toast("La lectura por IA no está disponible en este momento. Puedes conservar la imagen como borrador.", "sparkle", true);
+    return;
   }
-  const btn = $("describir"); ocupado(btn, true);
-  btn.querySelector("span").textContent = st.opciones.ia_motor === "hermes" ? "Hermes está mirando las fotos (≈1 min)…" : "Mirando las fotos…";
+  const btn = $("rehacer"), etiqueta = btn.querySelector("span");
+  st.leyendo = foto;
+  ocupado(btn, true);
+  etiqueta.textContent = "Leyendo imagen…";
   try {
-    const fd = new FormData(); st.fotos.slice(0, 4).forEach(f => fd.append("fotos", f.file));
+    const fd = new FormData(); fd.append("fotos", foto.file);
     const { texto } = await api("/api/describir", fd);
-    const antes = $("desc").value.trim();
-    $("desc").value = antes ? `${texto}. ${antes}` : texto;
-    pedirFicha();
-    $("desc").focus(); $("desc").setSelectionRange($("desc").value.length, $("desc").value.length);
-    toast(/\d/.test(antes) ? "Listo. Revisa la descripción." : "Listo. Ahora escribe el precio al final (ej. «a 35 soles»).", "sparkle", true);
+    if (st.fotos[0] !== foto || st.quitanda) return;
+    $("desc").value = texto;
+    const { ficha } = await api("/api/generar", { descripcion: $("desc").value.trim() });
+    if (st.fotos[0] !== foto || st.quitanda) return;
+    ponerFicha(ficha, false);
+    pintarDetectado(ficha);
+    if (automatico && st.captura_id) {
+      await api(`/api/capturas/${st.captura_id}/ficha`, { ficha });
+    }
+    toast(automatico ? "Imagen leída. El borrador fue creado; el precio se validará con el mercado." :
+      "Imagen leída. La ficha fue generada automáticamente.", "sparkle", true);
   } catch (e) { toast(e.message, "warning-circle", true); }
-  finally { ocupado(btn, false); btn.querySelector("span").textContent = "Describir con IA"; }
-};
+  finally {
+    if (st.leyendo === foto) {
+      st.leyendo = false;
+      ocupado(btn, false);
+      etiqueta.textContent = "Volver a leer";
+      pintarFotos();
+    }
+  }
+}
 const drop = $("drop");
 drop.onclick = () => $("archivos").click();
 drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("archivos").click(); } };
@@ -136,7 +183,7 @@ function pedirFicha(todo = false) {
   clearTimeout(timer);
   timer = setTimeout(async () => {
     const texto = $("desc").value.trim();
-    if (texto.length < 4) { $("detectado").innerHTML = '<span class="hint">Escribe la descripción y aquí verás la prenda, tallas, colores y precio.</span>'; return; }
+    if (texto.length < 4) { $("detectado").innerHTML = '<span class="hint">Carga una imagen final de Gemini y aquí aparecerán los datos que entendió la IA.</span>'; return; }
     const n = ++seq;
     try {
       const { ficha } = await api("/api/generar", { descripcion: texto });
@@ -148,14 +195,14 @@ function pedirFicha(todo = false) {
   }, todo ? 0 : 450);
 }
 function pintarDetectado(f) {
-  const d = f.datos, chips = [];
+  const d = f.datos || {}, chips = [];
   const c = (k, v) => v && chips.push(`<span class="chip">${k} <b>${esc(v)}</b></span>`);
-  c("Prenda", d.prenda !== "Prenda" ? d.prenda : ""); c("Para", d.genero); c("Tallas", d.tallas.join(", "));
-  c("Colores", d.colores.join(", ")); c("Tela", d.tela); c("Precio", d.precio ? soles(d.precio) : "");
+  c("Prenda", d.prenda !== "Prenda" ? d.prenda : ""); c("Para", d.genero); c("Tallas", (d.tallas || []).join(", "));
+  c("Colores", (d.colores || []).join(", ")); c("Tela", d.tela); c("Precio", d.precio ? soles(d.precio) : "");
   c("Por mayor", d.precio_mayor ? soles(d.precio_mayor) + (d.minimo_mayor ? ` desde ${d.minimo_mayor}` : "") : "");
-  c("Docena", d.precio_docena ? soles(d.precio_docena) : ""); c("Stock", d.stock); c("Detalles", d.detalles.join(", "));
-  f.faltan.forEach(x => chips.push(`<span class="chip falta"><i class="ph ph-warning" aria-hidden="true"></i>Falta ${esc(x)}</span>`));
-  $("detectado").innerHTML = chips.join("");
+  c("Docena", d.precio_docena ? soles(d.precio_docena) : ""); c("Stock", d.stock); c("Detalles", (d.detalles || []).join(", "));
+  (f.faltan || []).forEach(x => chips.push(`<span class="chip falta"><i class="ph ph-warning" aria-hidden="true"></i>Falta ${esc(x)}</span>`));
+  $("detectado").innerHTML = chips.length ? chips.join("") : '<span class="hint">La IA no pudo identificar datos todavía. Vuelve a leer la imagen.</span>';
 }
 function ponerFicha(f, respetarTocados) {
   const set = (id, campo, v) => { if (!(respetarTocados && st.tocado.has(campo))) $(id).value = v ?? ""; };
@@ -163,10 +210,22 @@ function ponerFicha(f, respetarTocados) {
   set("f-estado", "estado", f.estado); set("f-categoria", "categoria", f.categoria);
   set("f-disp", "disponibilidad", f.disponibilidad); set("f-desc", "descripcion", f.descripcion);
   if (!(respetarTocados && st.tocado.has("etiquetas"))) { st.tags = [...(f.etiquetas || [])]; pintarTags(); }
+  const d = f.datos || {}, lista = v => Array.isArray(v) ? v.filter(Boolean).join(", ") : (v || "");
+  const desdeDescripcion = String(f.descripcion || "").match(/\bmarca\s+([\w&.-]+)/i)?.[1] || "";
+  const poner = (id, valor, vacio = "No identificado") => { $(id).textContent = valor || vacio; };
+  poner("ia-titulo", f.titulo, "Pendiente de leer");
+  poner("ia-precio", f.precio ? soles(f.precio) : "Pendiente de validar con el mercado", "Pendiente de validar con el mercado");
+  poner("ia-estado", f.estado, "Pendiente de leer"); poner("ia-categoria", f.categoria, "Pendiente de leer");
+  poner("ia-disponibilidad", f.disponibilidad, "Pendiente de leer");
+  poner("ia-marca", d.marca || d.brand || desdeDescripcion, "No identificada");
+  poner("ia-talla", lista(d.tallas)); poner("ia-color", lista(d.colores)); poner("ia-detalles", lista(d.detalles));
+  poner("ia-descripcion", f.descripcion, "Pendiente de generar");
+  const hayFicha = !!(f.titulo || f.descripcion || f.precio || d.prenda);
+  $("ficha-ia-vacia").hidden = hayFicha; $("ficha-ia-datos").hidden = !hayFicha;
   vista();
 }
 $("desc").addEventListener("input", () => pedirFicha());
-$("rehacer").onclick = () => { if (!$("desc").value.trim()) { $("desc").focus(); return; } pedirFicha(true); };
+$("rehacer").onclick = () => { if (!st.fotos.length) { $("drop").focus(); toast("Carga primero la imagen final de Gemini.", "image"); return; } describirFotosConIA(true); };
 document.querySelectorAll("[data-ej]").forEach(b => b.onclick = () => { $("desc").value = b.dataset.ej; st.tocado.clear(); pedirFicha(true); });
 document.querySelectorAll("[data-campo]").forEach(el => el.addEventListener("input", () => { st.tocado.add(el.dataset.campo); vista(); }));
 
@@ -175,8 +234,6 @@ function vista() {
   $("mp-titulo").textContent = $("f-titulo").value || "Título de la prenda";
   const ubic = st.opciones?.config?.ubicacion_marketplace || "Lima";
   $("mp-meta").textContent = `${$("f-estado").value || "Nuevo"} · ${ubic}`;
-  $("c-titulo").textContent = `${$("f-titulo").value.length}/100`;
-  $("c-desc").textContent = `${$("f-desc").value.length}/5000`;
   if (!$("falta").hidden) faltante();
 }
 
@@ -212,55 +269,70 @@ function fichaActual() {
   return { titulo: $("f-titulo").value.trim(), precio: $("f-precio").value, estado: $("f-estado").value,
     categoria: $("f-categoria").value, disponibilidad: $("f-disp").value, descripcion: $("f-desc").value.trim(), etiquetas: st.tags };
 }
-function faltante(enfocar) {
+function faltante(enfocar, cola = false) {
   const f = fichaActual();
   const [msg, el] = !st.editando && !st.fotos.length ? ["Sube al menos una foto.", $("drop")]
-    : !f.titulo ? ["Falta el título.", $("f-titulo")]
-    : !(+f.precio > 0) ? ["Falta el precio.", $("f-precio")]
-    : !f.descripcion ? ["Falta la descripción.", $("f-desc")] : ["", null];
+    : !f.titulo ? ["La IA todavía no creó la ficha. Carga o vuelve a leer la imagen.", $("drop")]
+    : !f.descripcion ? ["La IA todavía no generó la descripción.", $("drop")] : ["", null];
   $("falta").textContent = msg; $("falta").hidden = !msg;
   if (enfocar && el) el.focus();
   return msg;
 }
 async function guardar(cola) {
-  if (faltante(true)) return;
+  if (st.quitanda) return;
+  if (faltante(true, cola)) return;
   const btn = cola ? $("a-cola") : $("a-borrador");
   ocupado(btn, true);
   try {
+    await st.subida_pendiente;
+    let guardada = null;
     if (st.editando) {
-      await api(`/api/prendas/${st.editando.id}`, { accion: "ficha", ficha: fichaActual() });
-      if (cola && st.editando.estado !== "en_cola") await api(`/api/prendas/${st.editando.id}`, { accion: "cola" });
-      toast(cola ? "Cambios guardados y en la cola." : "Cambios guardados.");
+      guardada = (await api(`/api/prendas/${st.editando.id}`, { accion: "ficha", ficha: fichaActual(), fotos_rol: st.fotos_rol })).prenda;
+      toast(cola ? "Cambios guardados. Necesita 2 aprobaciones desde celulares distintos." : "Cambios guardados.");
+    } else if (st.captura_id) {
+      guardada = (await api("/api/prendas/" + st.captura_id, { accion: "ficha", ficha: fichaActual(), fotos_rol: st.fotos_rol })).prenda;
+      toast(cola ? "Fotos cargadas y borrador guardado. Apruébalo desde 2 celulares distintos." : "Fotos cargadas y borrador guardado.");
     } else {
       const fd = new FormData();
       st.fotos.forEach(f => fd.append("fotos", f.file));
       fd.append("fotos_rol", JSON.stringify(st.fotos_rol));
       fd.append("descripcion", $("desc").value.trim());
       fd.append("ficha", JSON.stringify(fichaActual()));
-      fd.append("cola", cola ? "1" : "0");
-      await api("/api/prendas", fd);
-      toast(cola ? "Prenda en la cola. Aún NO está en Facebook: pulsa «Publicar la cola» cuando quieras." : "Borrador guardado.");
+      // Sin precio manual siempre se guarda como borrador; el precio se
+      // valida en Inventario con anuncios comparables antes de aprobar.
+      fd.append("cola", cola && Number(fichaActual().precio) > 0 ? "1" : "0");
+      guardada = (await api("/api/prendas", fd)).prenda;
+      toast(cola ? "Borrador guardado. Necesita 2 aprobaciones desde celulares distintos antes de publicar." : "Borrador guardado.");
     }
-    limpiar(); await cargar();
-    $("t3").scrollIntoView({ behavior: "smooth", block: "start" });
+    limpiar();
+    if (guardada?.id) {
+      location.href = "/publicar?foco=" + encodeURIComponent(guardada.id);
+      return;
+    }
+    await cargar();
   } catch (e) { toast(e.message, "warning-circle", true); }
   finally { ocupado(btn, false); }
 }
 function limpiar() {
   clearTimeout(timer); seq++;  // descarta una ficha que aún esté generándose
   st.fotos.forEach(f => URL.revokeObjectURL(f.url));
-  st.fotos = []; st.tags = []; st.fotos_rol = []; st.tocado.clear(); st.editando = null;
+  st.fotos = []; st.tags = []; st.fotos_rol = []; st.tocado.clear(); st.editando = null; st.captura_id = null; st.subiendo = false; st.subida_pendiente = Promise.resolve();
+  st.leyendo = false;
+  $("rehacer").removeAttribute("aria-busy");
+  $("rehacer").querySelector("span").textContent = "Volver a leer";
   $("desc").value = ""; $("desc").disabled = false; $("rehacer").disabled = false;
   ponerFicha({ estado: "Nuevo", categoria: st.opciones?.config?.categoria_unisex, disponibilidad: "En stock" });
   pintarFotos(); pintarDetectado({ datos: { tallas: [], colores: [], detalles: [] }, faltan: [] });
-  $("detectado").innerHTML = '<span class="hint">Escribe la descripción y aquí verás la prenda, tallas, colores y precio.</span>';
-  $("a-cancelar").hidden = true; $("a-cola").querySelector("span").textContent = "Agregar a la cola";
+  $("detectado").innerHTML = '<span class="hint">Carga una imagen final de Gemini y aquí aparecerán los datos que entendió la IA.</span>';
+  $("a-cancelar").hidden = true; $("a-cola").querySelector("span").textContent = "Guardar borrador para aprobar";
   $("a-borrador").querySelector("span").textContent = "Guardar borrador";
-  $("t2-sub").textContent = "Se arma sola. Puedes cambiar cualquier campo."; $("falta").hidden = true;
+  $("t2-sub").textContent = "Se completa automáticamente a partir de la imagen."; $("falta").hidden = true;
 }
 $("a-cola").onclick = () => guardar(true);
 $("a-borrador").onclick = () => guardar(false);
 $("a-cancelar").onclick = limpiar;
+
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js?v=20261222vender1").catch(() => {}));
 
 function editar(p) {
   limpiar();
@@ -268,29 +340,34 @@ function editar(p) {
   $("desc").value = p.descripcion_original || ""; $("desc").disabled = true; $("rehacer").disabled = true;
   ["titulo", "precio", "estado", "categoria", "disponibilidad", "descripcion", "etiquetas"].forEach(c => st.tocado.add(c));
   ponerFicha(p.ficha); pintarFotos();
-  $("detectado").innerHTML = '<span class="hint">Editando una prenda guardada: las fotos y la descripción original no cambian.</span>';
-  $("a-cancelar").hidden = false; $("a-cola").querySelector("span").textContent = p.estado === "en_cola" ? "Guardar cambios" : "Guardar y poner en cola";
+  $("detectado").innerHTML = '<span class="hint">Ficha generada por IA. Las fotos y la descripción original no cambian.</span>';
+  $("a-cancelar").hidden = false; $("a-cola").querySelector("span").textContent = "Guardar borrador para aprobar";
   $("a-borrador").querySelector("span").textContent = "Guardar sin publicar";
   $("t2-sub").textContent = "Editando: " + (p.ficha.titulo || "");
-  $("t2").scrollIntoView({ behavior: "smooth", block: "start" }); $("f-titulo").focus({ preventScroll: true });
+  $("t2").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 /* ---------- lista ---------- */
 const FILTROS = [["todas", "Todas"], ["en_cola", "En cola"], ["borrador", "Borradores"], ["publicado", "Publicadas"], ["error", "Con error"]];
 function pintarFiltros() {
+  const filtros = $("filtros");
+  if (!filtros) return;
   const cuenta = k => k === "todas" ? st.prendas.length : st.prendas.filter(p => p.estado === k || (k === "en_cola" && p.estado === "publicando")).length;
-  $("filtros").innerHTML = FILTROS.map(([k, n]) => `<button type="button" data-f="${k}" aria-pressed="${st.filtro === k}">${n}<span>${cuenta(k)}</span></button>`).join("");
+  filtros.innerHTML = FILTROS.map(([k, n]) => `<button type="button" data-f="${k}" aria-pressed="${st.filtro === k}">${n}<span>${cuenta(k)}</span></button>`).join("");
 }
-$("filtros").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { st.filtro = b.dataset.f; pintarLista(); } };
+const filtrosAntiguos = $("filtros");
+if (filtrosAntiguos) filtrosAntiguos.onclick = e => { const b = e.target.closest("[data-f]"); if (b) { st.filtro = b.dataset.f; pintarLista(); } };
+const listaAntigua = $("lista");
 function pintarLista() {
+  if (!listaAntigua) return;
   pintarFiltros();
   const lista = st.prendas.filter(p => st.filtro === "todas" || p.estado === st.filtro || (st.filtro === "en_cola" && p.estado === "publicando"));
   if (!lista.length) {
-    $("lista").innerHTML = `<li style="display:block"><div class="vacio"><i class="ph ph-t-shirt" aria-hidden="true"></i><b>${st.prendas.length ? "No hay prendas con este estado" : "Aún no hay prendas"}</b><span>${st.prendas.length ? "Prueba con otro filtro." : "Sube fotos, escribe la descripción y agrégala a la cola."}</span></div></li>`;
+    listaAntigua.innerHTML = `<li style="display:block"><div class="vacio"><i class="ph ph-t-shirt" aria-hidden="true"></i><b>${st.prendas.length ? "No hay prendas con este estado" : "Aún no hay prendas"}</b><span>${st.prendas.length ? "Prueba con otro filtro." : "Sube fotos, escribe la descripción y agrégala a la cola."}</span></div></li>`;
     return;
   }
   const corriendo = !!st.publicador;
-  $("lista").innerHTML = lista.map(p => {
+  listaAntigua.innerHTML = lista.map(p => {
     const i = st.prendas.indexOf(p), f = p.ficha;
     const ops = [];
     if (p.estado !== "publicando") {
@@ -307,7 +384,7 @@ function pintarLista() {
       <div class="ops">${ops.join("")}</div></li>`;
   }).join("");
 }
-$("lista").onclick = async e => {
+if (listaAntigua) listaAntigua.onclick = async e => {
   const b = e.target.closest("[data-op]"); if (!b) return;
   const p = st.prendas[+b.dataset.i], op = b.dataset.op;
   if (op === "editar") return editar(p);
@@ -323,26 +400,33 @@ $("lista").onclick = async e => {
       if (REMOTO) { toast("«Revisar» abre Chrome en tu PC: hazlo sentado frente a ella.", "info", true); return; }
       await api("/api/publicar", { modo: "revisar", ids: [p.id] }); toast("Se abrió el navegador: llena la ficha y NO publica. Revísala y cierra la ventana al terminar.", "eye", true); }
     else if (op === "publicar") {
-      if (!st.facebook) { pedirFacebook(); return; }
-      if (!confirm(`¿Publicar «${p.ficha.titulo}» en Marketplace ahora?`)) return;
-      await api("/api/publicar", { modo: "ids", ids: [p.id] });
-      toast(REMOTO ? "Listo, se lo pasé a tu PC. Se publicará cuando esté prendida." : "Publicando en otra ventana. No la cierres.", "paper-plane-tilt", true); }
+      const marketplace = $("marketplace-select").value;
+      if (marketplace === "facebook" && !st.facebook) { pedirFacebook(); return; }
+      if (marketplace === "mercadolibre" && !st.mercado_libre) { toast("Configura MercadoLibre en Ajustes primero.", "storefront", true); return; }
+      const mpNombre = marketplace === "facebook" ? "Facebook Marketplace" : "MercadoLibre";
+      if (!confirm(`¿Publicar «${p.ficha.titulo}» en ${mpNombre} ahora?`)) return;
+      await api("/api/publicar", { marketplace, modo: "ids", ids: [p.id] });
+      toast(REMOTO ? `Listo, se lo pasé a tu PC. Se publicará en ${mpNombre} cuando esté prendida.` : `Publicando en ${mpNombre} en otra ventana. No la cierres.`, "paper-plane-tilt", true); }
     cargar();
   } catch (err) { toast(err.message, "warning-circle", true); }
   finally { ocupado(b, false); }
 };
-$("publicar-cola").onclick = async () => {
+const publicarColaAntiguo = $("publicar-cola");
+if (publicarColaAntiguo) publicarColaAntiguo.onclick = async () => {
+  const marketplace = $("marketplace-select").value;
   const n = st.prendas.filter(p => p.estado === "en_cola").length;
   if (!n) { toast("No hay prendas en la cola.", "info"); return; }
-  if (!st.facebook) { pedirFacebook(); return; }
+  if (marketplace === "facebook" && !st.facebook) { pedirFacebook(); return; }
+  if (marketplace === "mercadolibre" && !st.mercado_libre) { toast("Configura MercadoLibre en Ajustes primero.", "storefront", true); return; }
   const r = st.opciones?.config?.ritmo || {};
-  if (!confirm(`Se publicarán ${n} prenda(s) en Marketplace, una cada ${r.pausa_min_minutos ?? 4}–${r.pausa_max_minutos ?? 9} min (máximo ${r.tope_diario ?? 8} por día). ¿Empezar?`)) return;
-  ocupado($("publicar-cola"), true);
+  const mpNombre = marketplace === "facebook" ? "Facebook Marketplace" : "MercadoLibre";
+  if (!confirm(`Se publicarán ${n} prenda(s) en ${mpNombre}, una cada ${r.pausa_min_minutos ?? 4}–${r.pausa_max_minutos ?? 9} min (máximo ${r.tope_diario ?? 8} por día). ¿Empezar?`)) return;
+  ocupado(publicarColaAntiguo, true);
   try {
-    await api("/api/publicar", { modo: "cola" });
-    toast(REMOTO ? "Listo, se lo pasé a tu PC. Publicará la cola cuando esté prendida." : "Publicando en otra ventana. No la cierres.", "paper-plane-tilt", true); cargar(); }
+    await api("/api/publicar", { marketplace, modo: "cola" });
+    toast(REMOTO ? `Listo, se lo pasé a tu PC. Publicará la cola en ${mpNombre} cuando esté prendida.` : `Publicando en ${mpNombre} en otra ventana. No la cierres.`, "paper-plane-tilt", true); cargar(); }
   catch (e) { toast(e.message, "warning-circle", true); }
-  finally { ocupado($("publicar-cola"), false); }
+  finally { ocupado(publicarColaAntiguo, false); }
 };
 
 function pintarPublicador(pub, hoy) {
@@ -358,18 +442,22 @@ function pintarPublicador(pub, hoy) {
   }
   if (!pub && window.PC_APAGADA) { txt = "PC apagada"; el.classList.add("activo"); }
   $("estado-txt").textContent = txt;
-  $("publicar-cola").disabled = !!pub;
+  const publicarCola = $("publicar-cola");
+  if (publicarCola) publicarCola.disabled = !!pub;
   const r = st.opciones?.config?.ritmo || {};
-  $("ritmo-txt").textContent = `Hoy: ${hoy} de ${r.tope_diario ?? 8} publicadas · una cada ${r.pausa_min_minutos ?? 4}–${r.pausa_max_minutos ?? 9} min, de ${r.hora_desde ?? 8}:00 a ${r.hora_hasta ?? 21}:00.`;
+  const ritmo = $("ritmo-txt");
+  if (ritmo) ritmo.textContent = `Hoy: ${hoy} de ${r.tope_diario ?? 8} publicadas · una cada ${r.pausa_min_minutos ?? 4}–${r.pausa_max_minutos ?? 9} min, de ${r.hora_desde ?? 8}:00 a ${r.hora_hasta ?? 21}:00.`;
 }
 let firma = "";
 async function cargar() {
+  if (!listaAntigua && !new URLSearchParams(location.search).has("editar")) return;
   try {
-    const r = await api("/api/prendas");
+    const r = await api("/api/inventario");
     const nueva = JSON.stringify([r.prendas.map(p => [p.id, p.estado, p.detalle, p.ficha.titulo, p.ficha.precio]), r.publicador]);
     st.prendas = r.prendas;
     pintarPublicador(r.publicador, r.publicadas_hoy);
     st.facebook = !!r.facebook; $("aviso-facebook").hidden = st.facebook || (r.publicador && r.publicador.modo === "login");
+    st.mercado_libre = !!r.mercado_libre;
     if (nueva !== firma) { firma = nueva; pintarLista(); }
     // /?editar=<id> (desde el Inventario): abre esa prenda en la ficha una sola vez
     const pedir = new URLSearchParams(location.search).get("editar");
@@ -379,35 +467,80 @@ async function cargar() {
       if (p) editar(p); else toast("No encontré esa prenda: puede que ya se haya borrado.", "warning");
       history.replaceState(null, "", "/");
     }
-  } catch (e) { firma = ""; $("lista").innerHTML = `<li style="display:block"><p class="error-txt">No se pudo leer las prendas: ${esc(e.message)}</p><button type="button" class="btn btn-sm" onclick="cargar()"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Reintentar</button></li>`; }
+  } catch (e) {
+    firma = "";
+    if (listaAntigua) listaAntigua.innerHTML = `<li><p class="error-txt">No se pudo leer las prendas: ${esc(e.message)}</p><button type="button" class="btn btn-sm" onclick="cargar()">Reintentar</button></li>`;
+    else toast("No se pudo abrir la prenda: " + e.message, "warning-circle", true);
+  }
 }
 
 /* ---------- ajustes ---------- */
-function abrirAjustes() {
-  const c = st.opciones.config, v = c.vendedor || {};
-  $("aj-nombre").value = v.nombre || ""; $("aj-wa").value = v.whatsapp || ""; $("aj-zona").value = v.zona || "";
-  $("aj-horario").value = v.horario || ""; $("aj-ubic").value = c.ubicacion_marketplace || "";
-  $("aj-unisex").value = c.categoria_unisex || st.opciones.categorias[0]; $("aj-tope").value = c.ritmo?.tope_diario ?? 8;
-  $("aj-incluir-wa").checked = c.incluir_whatsapp !== false; $("aj-delivery").checked = !!c.delivery; $("aj-pie").value = c.pie || "";
-  $("aj-clave").value = ""; $("aj-motor").value = st.opciones.ia_motor || "hermes"; pintarClave();
-  $("ajustes").showModal();
+async function abrirAjustes() {
+  if (!$("ajustes").open) $("ajustes").showModal();
+  if (st.cargandoMonitor) return;
+  st.cargandoMonitor = true;
+  st.errorMonitor = "";
+  pintarConexion();
+  try {
+    await configuracionInicial;
+    st.opciones = await api("/api/opciones");
+  } catch (e) {
+    st.errorMonitor = "No se pudo consultar el Monitor. Puedes seguir cargando prendas.";
+  } finally {
+    st.cargandoMonitor = false;
+    pintarMonitor();
+  }
+}
+let cuentaMonitorEditada = false;
+function pintarConexion() {
+  const id = $("aj-monitor-cuenta").value;
+  const estado = st.opciones?.monitor_estado;
+  const guardada = st.opciones?.config?.monitor?.cuenta;
+  const cuentas = st.opciones?.monitor_cuentas || [];
+  const cuenta = cuentas.find(c => String(c.id) === id);
+  let mensaje = "Esta cuenta no tiene una sesión disponible.";
+  if (st.cargandoMonitor) mensaje = "Consultando cuentas del Monitor…";
+  else if (st.errorMonitor) mensaje = st.errorMonitor;
+  else if (!id && guardada && !cuentas.some(c => String(c.id) === guardada)) {
+    mensaje = `La cuenta guardada (${guardada}) no tiene sesión activa. Elige una disponible.`;
+  } else if (!id) mensaje = "Conecta una cuenta desde el Monitor para buscar precios y publicar.";
+  else if (estado?.cuenta === id) mensaje = estado.texto;
+  else if (cuenta) mensaje = "Sesión reportada como activa. Se volverá a validar antes de publicar.";
+  $("aj-monitor-estado").textContent = mensaje;
+  $("aj-monitor-cuenta").disabled = !!st.cargandoMonitor || !!st.errorMonitor;
+  $("aj-guardar").disabled = !!st.cargandoMonitor || !!st.errorMonitor || !st.opciones;
+}
+function pintarMonitor() {
+  const cuentas = st.opciones?.monitor_cuentas || [];
+  const sel = $("aj-monitor-cuenta");
+  const configurada = st.opciones?.config?.monitor?.cuenta || "";
+  sel.replaceChildren(new Option("Sin cuenta conectada", ""));
+  for (const cuenta of cuentas) sel.add(new Option(cuenta.nombre || cuenta.id, cuenta.id));
+  sel.value = cuentas.some(c => String(c.id) === configurada) ? configurada : "";
+  cuentaMonitorEditada = false;
+  pintarConexion();
 }
 document.querySelectorAll("[data-ajustes]").forEach(b => b.onclick = abrirAjustes);
 $("abrir-ajustes").onclick = abrirAjustes;
 $("aj-cerrar").onclick = () => $("ajustes").close();
+$("aj-monitor-cuenta").addEventListener("change", () => {
+  cuentaMonitorEditada = true;
+  pintarConexion();
+});
 $("aj-form").addEventListener("submit", async e => {
   e.preventDefault();
+  if (st.cargandoMonitor || st.errorMonitor || !st.opciones) return;
+  if (!cuentaMonitorEditada) {
+    $("ajustes").close();
+    return;
+  }
   ocupado($("aj-guardar"), true);
   try {
     const r_ia = await api("/api/config", {
-      vendedor: { nombre: $("aj-nombre").value, whatsapp: $("aj-wa").value, zona: $("aj-zona").value, horario: $("aj-horario").value },
-      ubicacion_marketplace: $("aj-ubic").value, categoria_unisex: $("aj-unisex").value, tope_diario: $("aj-tope").value,
-      incluir_whatsapp: $("aj-incluir-wa").checked, delivery: $("aj-delivery").checked, pie: $("aj-pie").value,
-      clave_ia: $("aj-clave").value.trim(), ia_motor: $("aj-motor").value,
+      monitor_activo: !!$("aj-monitor-cuenta").value,
+      monitor_cuenta: $("aj-monitor-cuenta").value,
     });
-    st.opciones.ia = !!r_ia.ia; st.opciones.ia_motor = r_ia.ia_motor; $("aj-clave").value = ""; pintarClave();
-    st.opciones.config = r_ia.config; avisoVendedor(); $("ajustes").close(); toast("Ajustes guardados.");
-    if ($("desc").value.trim() && !st.editando) { st.tocado.delete("descripcion"); pedirFicha(); }
+    st.opciones.config = r_ia.config; $("ajustes").close(); toast("Ajustes guardados.");
     cargar();
   } catch (err) { toast(err.message, "warning-circle"); }
   finally { ocupado($("aj-guardar"), false); }
@@ -417,34 +550,20 @@ function pedirFacebook() {
   $("aviso-facebook").hidden = false; $("aviso-facebook").scrollIntoView({ behavior: "smooth", block: "center" });
   $("conectar-fb").focus({ preventScroll: true });
 }
-$("conectar-fb").onclick = () => $("login").click();
-$("login").onclick = async () => {
-  if (REMOTO) { toast("Conectar Facebook se hace sentado frente a tu PC (abre Chrome allá).", "info", true); return; }
-  ocupado($("login"), true);
-  try { await api("/api/publicar", { modo: "login" }); toast("Se abrió el navegador. Inicia sesión en Facebook y luego cierra esa ventana.", "facebook-logo", true); $("ajustes").close(); cargar(); }
-  catch (e) { toast(e.message, "warning-circle", true); }
-  finally { ocupado($("login"), false); }
-};
-function pintarClave() {
-  const claude = $("aj-motor").value === "claude";
-  $("aj-clave-campo").hidden = !claude;
-  if (claude) $("aj-clave-estado").textContent = st.opciones?.ia && st.opciones.ia_motor === "claude" ? "guardada ✓" : "si ya la guardaste, déjala vacía";
-  $("aj-motor-ayuda").textContent = claude ? "Necesita tu clave de Anthropic (cuesta unos US$ 0.03–0.05 por prenda)."
-    : (st.opciones?.hermes ? "Hermes usa su modelo gratis instalado en esta PC." : "⚠ No encuentro Hermes en esta PC.");
+$('conectar-fb').onclick = abrirAjustes;
+if (REMOTO) {
+  $("abrir-monitor").hidden = true;
+  $("monitor-en-pc").hidden = false;
 }
-$("aj-motor").onchange = pintarClave;
-function avisoVendedor() { const v = st.opciones.config.vendedor || {}; $("aviso-vendedor").hidden = !!(v.whatsapp && v.zona); }
+function avisoVendedor() { const v = st.opciones?.config?.vendedor || {}; $("aviso-vendedor").hidden = !!(v.whatsapp && v.zona); }
 
 /* ---------- inicio ---------- */
-(async function () {
-  try {
-    st.opciones = await api("/api/opciones");
-    const opt = l => l.map(x => `<option>${esc(x)}</option>`).join("");
-    $("f-estado").innerHTML = opt(st.opciones.estados);
-    $("f-categoria").innerHTML = opt(st.opciones.categorias);
-    $("aj-unisex").innerHTML = opt(st.opciones.categorias);
-    avisoVendedor(); limpiar();
-  } catch (e) { toast("No se pudo conectar con el servidor: " + e.message, "warning-circle", true); }
-  cargar();
-  setInterval(() => { if (!document.hidden) cargar(); }, 5000);
-})();
+limpiar();
+configuracionInicial = api("/api/opciones?inicio=1").then(opciones => {
+  st.opciones ||= opciones;
+  if (!$("f-categoria").value) $("f-categoria").value = opciones.config?.categoria_unisex || "";
+  if (!opciones.config?.monitor?.activo) $("aviso-facebook").hidden = false;
+  vista();
+}).catch(e => toast("No se pudieron leer las opciones iniciales: " + e.message, "warning-circle", true));
+cargar();
+if (listaAntigua) setInterval(() => { if (!document.hidden) cargar(); }, 5000);

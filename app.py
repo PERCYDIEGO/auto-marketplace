@@ -28,7 +28,7 @@ import fichas_ui
 import fotos as fotos_mod
 import monitor_sesion
 import nube
-from ficha import CATEGORIAS, ESTADOS, generar, validar
+from ficha import CATEGORIAS, ESTADOS, TITULO_MAX, generar, validar
 
 
 def _pc() -> dict:
@@ -65,7 +65,8 @@ if nube.remoto():
                       PERMANENT_SESSION_LIFETIME=timedelta(days=30))
 CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(",") if c.strip()}
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
-LIBRES = ("/entrar", "/salir", "/ui/estilo.css")
+# Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
+LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/manifest.json", "/service-worker.js")
 RUTAS_VENDEDORA = {
     "GET": {"/vender", "/api/catalogo", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
             "/manifest.json", "/service-worker.js", "/salir"},
@@ -685,7 +686,20 @@ def api_speech_ia(pid: str):
         return _error(str(e), 502 if ia.disponible(motor) else 400)
 
 
-def _registrar_aprobacion(d: dict, cuerpo: dict) -> None:
+def _titulo_unico(d: dict, titulo: str, otras: list[dict]) -> str:
+    """Marketplace solo distingue las publicaciones por su título: si otra prenda lo repite, se le añade el código."""
+    m = re.search(r"\d+", str(d.get("codigo_prenda") or ""))
+    if not m or titulo.endswith(f" · {m.group()}"):
+        return titulo
+    con_codigo = f"{titulo[:TITULO_MAX - len(m.group()) - 3].rstrip(' ·')} · {m.group()}"
+    if (d.get("ficha") or {}).get("titulo") == con_codigo:  # el otro celular aún mostraba el título anterior
+        return con_codigo
+    t = titulo.lower()
+    repetido = any(t in str((p.get("ficha") or {}).get("titulo") or "").lower() for p in otras)
+    return con_codigo if repetido else titulo
+
+
+def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     """Valida y registra la aprobación dentro del candado de la ficha."""
     if d.get("estado") not in ("borrador", "error"):
         raise RechazoAprobacion("Esta prenda ya fue aprobada.")
@@ -711,6 +725,7 @@ def _registrar_aprobacion(d: dict, cuerpo: dict) -> None:
     errores = validar(f)
     if errores:
         raise RechazoAprobacion(" ".join(errores))
+    f["titulo"] = _titulo_unico(d, f["titulo"], otras)
     dispositivo = _dispositivo_id(cuerpo)
     if len(dispositivo) < 8:
         raise RechazoAprobacion("Esta aprobación necesita el identificador del celular. Recarga la página.", 400)
@@ -782,7 +797,8 @@ def api_inventario_accion(pid: str):
         d = almacen.fijar_precio(pid, nuevo, precio_manual=True)
     elif accion == "aprobar":
         try:
-            d = almacen.actualizar(pid, lambda actual: _registrar_aprobacion(actual, cuerpo))
+            otras = [p for p in almacen.todas() if p["id"] != pid and p.get("estado") != "descartado"]
+            d = almacen.actualizar(pid, lambda actual: _registrar_aprobacion(actual, cuerpo, otras))
         except RechazoAprobacion as exc:
             return _error(str(exc), exc.codigo)
     elif accion == "speech":
