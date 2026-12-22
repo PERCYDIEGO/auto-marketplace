@@ -7,9 +7,9 @@
     "horario": ""
   },
   "carpeta_drive": "G:\\Mi unidad\\Market place\\Fotos\\Market place",
-  "ubicacion_marketplace": "San Juan de Lurigancho",
+  "ubicacion_marketplace": "",
   "categoria_unisex": "Ropa y calzado de mujer",
-  "incluir_whatsapp": true,
+  "incluir_whatsapp": false,
   "delivery": false,
   "texto_delivery": "Hacemos envíos a todo el Perú",
   "pie": "",
@@ -26,5 +26,15 @@
   },
   "descuento_mercado": 10,
   "piso_tienda": 50,
-  "puerto": 8090
+  "puerto": 8090,
+  "mercado_libre": {
+    "activo": false,
+    "cookies": "",
+    "token": ""
+  },
+"monitor": {
+  "activo": true,
+  "cuenta": "fb-005",
+  "servicio_precios": "marketplace"
+}
 }

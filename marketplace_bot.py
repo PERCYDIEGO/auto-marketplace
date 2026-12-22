@@ -1,7 +1,8 @@
 """Llena y publica un artículo en Facebook Marketplace con Playwright.
 
-Usa su PROPIO perfil de navegador (perfil_facebook/ en esta carpeta): la primera
-vez se inicia sesión a mano y queda guardada. Facebook cambia su página seguido,
+Usa el perfil que indique monitor-scraping (o el perfil local como compatibilidad cuando
+el monitor está desactivado): la primera vez se inicia sesión a mano y queda guardada.
+Facebook cambia su página seguido,
 así que cada campo se busca por varios nombres (español e inglés) y, si algo no
 se encuentra, se guarda una captura en la carpeta de la prenda para revisarla.
 """
@@ -22,6 +23,7 @@ from playwright.sync_api import sync_playwright
 from fotos import lista_para_subir
 
 import almacen
+import monitor_sesion
 
 RAIZ = Path(__file__).resolve().parent
 HIPERTEX = RAIZ.parent / "hipertex"
@@ -34,6 +36,7 @@ FB = "https://www.facebook.com/"
 CREAR = "https://www.facebook.com/marketplace/create/item"
 VENDIENDO = "https://www.facebook.com/marketplace/you/selling"
 MAX_FOTOS = 10
+CAPTURAS_MERCADO = RAIZ / "capturas_mercado"
 
 N_TITULO = ["Título", "Title"]
 N_PRECIO = ["Precio", "Price"]
@@ -71,17 +74,38 @@ def _pausa(a: float = 0.6, b: float = 1.4) -> None:
     time.sleep(random.uniform(a, b))
 
 
+def _exigir_version(perfil: Path, ejecutable: Path) -> None:
+    """No abrir un perfil con un Chromium más viejo que el último que lo usó: podría perder la sesión."""
+    try:
+        ultima = int((perfil / "Last Version").read_text(encoding="utf-8").split(".")[0])
+    except (OSError, ValueError):
+        return  # perfil que nunca se abrió
+    versiones = [int(m.name.split(".")[0]) for m in ejecutable.parent.glob("*.manifest") if m.name[0].isdigit()]
+    if not versiones or max(versiones) < ultima:
+        raise ErrorMarketplace(f"El perfil del Monitor usa Chromium {ultima} y aquí hay {max(versiones, default='?')}. "
+                               "Actualiza Playwright: pip install -r requirements.txt")
+
+
 @dataclass
 class BotMarketplace:
     headless: bool = False
+    sesion: dict | None = None  # sesión de lectura del Monitor; None = la cuenta elegida en Ajustes
     _pw: object = field(default=None, repr=False)
     _ctx: object = field(default=None, repr=False)
     page: object = field(default=None, repr=False)
+    _perfil: Path = field(default=None, repr=False)
 
     def __enter__(self) -> "BotMarketplace":
-        preparar_perfil(PERFIL)
+        if self.sesion:
+            return self._abrir_lectura()
+        config = almacen.config()
+        ok, motivo = monitor_sesion.verificar(config)
+        if not ok:
+            raise ErrorSesion(motivo)
+        self._perfil = monitor_sesion.perfil(config)
+        preparar_perfil(self._perfil)
         self._pw = sync_playwright().start()
-        opciones = dict(user_data_dir=str(PERFIL), headless=self.headless, locale="es-PE", viewport=None,
+        opciones = dict(user_data_dir=str(self._perfil), headless=self.headless, locale="es-PE", viewport=None,
                         args=["--disable-blink-features=AutomationControlled", "--start-maximized", f"--disk-cache-size={CACHE_MAX_BYTES}"],
                         ignore_default_args=["--enable-automation"])
         try:
@@ -99,6 +123,27 @@ class BotMarketplace:
         self.page.set_default_timeout(20000)
         return self
 
+    def _abrir_lectura(self) -> "BotMarketplace":
+        """Mismo navegador que el lector del Monitor (Chromium de Playwright): otro más viejo dañaría el perfil."""
+        self._perfil = Path(self.sesion["perfil"])
+        directorio = self.sesion.get("perfil_directorio") or ""
+        self._pw = sync_playwright().start()
+        try:
+            _exigir_version(self._perfil, Path(self._pw.chromium.executable_path))
+            self._ctx = self._pw.chromium.launch_persistent_context(
+                user_data_dir=str(self._perfil), headless=self.headless, locale="es-PE", timezone_id="America/Lima",
+                viewport={"width": 1440, "height": 900}, accept_downloads=False,
+                args=["--disable-blink-features=AutomationControlled", "--disable-notifications", "--mute-audio"]
+                + ([f"--profile-directory={directorio}"] if directorio else []))
+        except (PlaywrightError, ErrorMarketplace) as exc:
+            self._pw.stop()
+            if isinstance(exc, ErrorMarketplace):
+                raise
+            raise ErrorMarketplace(f"No se pudo abrir la sesión del Monitor. ({exc})") from exc
+        self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+        self.page.set_default_timeout(20000)
+        return self
+
     def __exit__(self, *exc):
         try:
             if self._ctx is not None:
@@ -108,7 +153,7 @@ class BotMarketplace:
         finally:
             if self._pw is not None:
                 self._pw.stop()
-            liberado = limpiar_cache(PERFIL)
+            liberado = 0 if self.sesion else limpiar_cache(self._perfil or PERFIL)  # ese perfil lo cuida el Monitor
             if liberado:
                 print(f"  [cache] {liberado / 1024 / 1024:.0f} MB liberados")
 
@@ -461,8 +506,27 @@ class BotMarketplace:
                 raise ErrorSesion("Facebook pidió verificar la cuenta al editar.")
         raise ErrorMarketplace("Pulsé Actualizar pero la página no confirmó. Revisa el precio en Marketplace.")
 
-    def buscar_marketplace(self, url: str, maximo: int = 90, bajadas: int = 5) -> list[dict]:
-        """Resultados de una búsqueda de Marketplace: [{"titulo", "precio", "url"}] (solo lectura, no toca nada)."""
+    def _capturar_anuncio(self, item_id: str, carpeta: Path | None) -> str:
+        """Guarda el recorte visible de un anuncio y devuelve una URL local segura."""
+        if carpeta is None:
+            return ""
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+            nombre = f"facebook_marketplace_{item_id}.png"
+            el = self.page.locator(f'a[href*="/marketplace/item/{item_id}"]').first
+            if not el.count():
+                return ""
+            el.screenshot(path=str(carpeta / nombre), timeout=5000)
+            return f"/captura-mercado/{nombre}"
+        except (PlaywrightError, PlaywrightTimeout, OSError):
+            return ""
+
+    def buscar_marketplace(self, url: str, maximo: int = 90, bajadas: int = 5,
+                           capturas_dir: Path | None = None) -> list[dict]:
+        """Resultados de Marketplace con enlace y evidencia visual por anuncio.
+
+        Es una búsqueda de solo lectura: no toca ni publica anuncios.
+        """
         from mercado import leer_precio
         try:
             self.page.goto(url, wait_until="domcontentloaded")
@@ -490,8 +554,12 @@ class BotMarketplace:
             # La tarjeta es: precio(s) · título · lugar. El título es la primera línea que no es un precio.
             titulo = next((x for x in lineas if not leer_precio(x) and not re.fullmatch(r"(?i)gratis|free", x)), "")
             if precio and titulo:
-                salida.append({"titulo": titulo[:120], "precio": precio,
-                               "url": f"https://www.facebook.com/marketplace/item/{m.group(1)}"})
+                anuncio = {"titulo": titulo[:120], "precio": precio,
+                           "url": f"https://www.facebook.com/marketplace/item/{m.group(1)}"}
+                captura = self._capturar_anuncio(m.group(1), capturas_dir)
+                if captura:
+                    anuncio["captura"] = captura
+                salida.append(anuncio)
             if len(salida) >= maximo:
                 break
         return salida

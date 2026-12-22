@@ -117,8 +117,11 @@ class ApiTests(unittest.TestCase):
                                               "fotos": [(io.BytesIO(_jpeg()), "a.jpg")]}, content_type="multipart/form-data")
         self.assertEqual(r.status_code, 200, r.get_json())
         p = r.get_json()["prenda"]
-        self.assertEqual(p["estado"], "en_cola")
-        self.assertEqual(self.c.get(p["fotos"][0]).status_code, 200)
+        self.assertEqual(p["estado"], "borrador")
+        self.assertIn("2 aprobaciones", p["detalle"])
+        foto_resp = self.c.get(p["fotos"][0])
+        self.assertEqual(foto_resp.status_code, 200)
+        foto_resp.close()
         lista = self.c.get("/api/prendas").get_json()["prendas"]
         self.assertEqual(len(lista), 1)
         f2 = dict(p["ficha"], titulo="Polo negro editado", precio=30)
@@ -157,7 +160,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(p["estado"], "vendido")
         p = self.c.post(f"/api/inventario/{pid}", json={"accion": "republicar"}).get_json()["prenda"]
         self.assertEqual(p["estado"], "en_cola")
-        self.assertEqual(self.c.get("/inventario").status_code, 200)
+        inventario_resp = self.c.get("/inventario")
+        self.assertEqual(inventario_resp.status_code, 200)
+        inventario_resp.close()
 
     def test_precio_del_inventario_manda_sobre_drive_sin_cambios(self):
         import importar_drive
@@ -187,13 +192,50 @@ class ApiTests(unittest.TestCase):
         r = self.c.post(url, json={"accion": "aprobar", "titulo": "Prenda unisex", "precio": 90})
         self.assertEqual(r.status_code, 400)
         self.assertEqual(self.c.post(url, json={"accion": "aprobar", "titulo": "Vestido", "precio": 9.5}).status_code, 400)
-        r = self.c.post(url, json={"accion": "aprobar", "titulo": "Vestido Guess negro", "precio": "120",
-                                   "descripcion": "Vestido Guess negro nuevo. Precio: S/ 100"})
+        base = {"accion": "aprobar", "titulo": "Vestido Guess negro", "precio": "120",
+                "descripcion": "Vestido Guess negro nuevo. Precio: S/ 120"}
+        self.assertEqual(self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"}).status_code, 409)
+        import mercado
+        from revision_precio import debatir, fuentes
+
+        def guardar_fuentes(d):
+            d["ficha"]["titulo"] = base["titulo"]
+            d["mercado"] = {"consulta": mercado.consulta_de(d), "fecha": almacen.ahora(), "precio": 108,
+                            "muestras": [{"titulo": "Vestido Guess negro nuevo", "precio": precio,
+                                          "url": f"https://www.facebook.com/marketplace/item/{i}/"}
+                                         for i, precio in enumerate((100, 120, 140), 1)]}
+
+        d = almacen.actualizar(pid, guardar_fuentes)
+        rev = fuentes(d)
+        self.assertEqual(len(rev["enlaces"]), 3)
+        base["fuentes"] = rev["firma"]
+        self.assertTrue(base["fuentes"])
+        with mock.patch("revision_precio._local", side_effect=[
+            '{"precio":110,"fuentes":[1,2],"argumento":"Compara los vestidos más cercanos."}',
+            '{"precio":120,"fuentes":[2],"argumento":"Doy más peso al anuncio del centro del rango."}',
+            '{"precio":130,"fuentes":[2,3],"argumento":"Ambos respaldan un precio intermedio."}',
+        ]) as llamar:
+            informe = debatir(d, rev)
+        self.assertEqual(informe["recomendado"], 120)
+        self.assertEqual(len(informe["opiniones"]), 3)
+        self.assertIn("más cercanos", llamar.call_args_list[1].args[1])
+        self.assertIn("centro del rango", llamar.call_args_list[2].args[1])
+        self.assertEqual(self.c.post(url, json={**base, "fuentes": "viejas", "dispositivo_id": "celular-uno-123"}).status_code, 409)
+        r = self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"})
         p = r.get_json()["prenda"]
-        self.assertEqual(p["estado"], "en_cola")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(p["estado"], "borrador")
+        self.assertEqual(p["aprobaciones"], 1)
+        self.assertFalse(p["puede_publicar"])
         self.assertEqual(p["ficha"]["titulo"], "Vestido Guess negro")
         self.assertEqual(p["ficha"]["precio"], 120)
         self.assertIn("S/ 120", p["ficha"]["descripcion"])
+        self.assertEqual(self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"}).status_code, 409)
+        r = self.c.post(url, json={**base, "dispositivo_id": "celular-dos-456"})
+        p = r.get_json()["prenda"]
+        self.assertEqual(p["estado"], "en_cola")
+        self.assertEqual(p["aprobaciones"], 2)
+        self.assertTrue(p["puede_publicar"])
         p = self.c.post(url, json={"accion": "desaprobar"}).get_json()["prenda"]
         self.assertEqual(p["estado"], "borrador")
         p = self.c.post(url, json={"accion": "descartar"}).get_json()["prenda"]
@@ -208,14 +250,264 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(i.combinar("Abrigo rojo para mujer", "CHALECO ZARA TALLA M"), "Abrigo rojo para mujer, marca Zara, talla M")
         self.assertEqual(i.combinar("Polo negro", ""), "Polo negro")
 
-    def test_rechaza_sin_foto_y_sin_precio(self):
+    def test_aprobar_estimado_y_catalogo(self):
+        from datetime import datetime, timedelta
+        import mercado
+        import precios
+        from revision_precio import fuentes
+
+        f = ficha.generar("vestido Zara negro talla M a 100 soles")
+        pid = almacen.crear("Vestido Zara negro", f, [("01.jpg", _jpeg())])["id"]
+        inventario = f"/api/inventario/{pid}"
+        venta = f"/api/catalogo/{pid}"
+        aprobado = {"accion": "aprobar", "precio": 100, "dispositivo_id": "celular-uno"}
+        partes = {"gancho": "  Mira   este vestido. ", "beneficio": "Está nuevo.", "pregunta": "¿Te lo separo?"}
+        d = almacen.actualizar(pid, lambda x: x.update(mercado={"consulta": mercado.consulta_de(x),
+                                                               "fecha": almacen.ahora(), "muestras": []}))
+        self.assertTrue(fuentes(d)["vigente"])
+        self.assertFalse(fuentes(d)["firma"])
+        self.assertFalse(fuentes(d)["estimado"])
+        self.assertEqual(self.c.post(inventario, json=aprobado).status_code, 409)
+        self.assertEqual(self.c.post(venta, json={"accion": "vendida"}).status_code, 409)
+
+        d = almacen.actualizar(pid, lambda x: x.update(sugerido_manual={"precio": 100}))
+        rev = fuentes(d)
+        self.assertTrue(rev["estimado"])
+        self.assertTrue(rev["firma"])
+        for invalido in (None, 0, True, "100", 100.5):
+            self.assertFalse(fuentes({**d, "sugerido_manual": {"precio": invalido}})["firma"])
+        self.assertNotEqual(fuentes({**d, "sugerido_manual": {"precio": 101}})["firma"], rev["firma"])
+        viejo = (datetime.now() - timedelta(days=mercado.VIGENCIA_DIAS + 1)).isoformat()
+        self.assertFalse(fuentes({**d, "mercado": {**d["mercado"], "fecha": viejo}})["firma"])
+        with mock.patch.object(self.app, "_lanzar") as lanzar:
+            self.assertEqual(self.c.post(inventario + "/debate-precio").status_code, 409)
+            lanzar.assert_not_called()
+
+        aprobado["fuentes"] = rev["firma"]
+        r = self.c.post(inventario, json={**aprobado, "speech": {**partes, "gancho": "Llévalo por S/ 90."}})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()["error"], "No escribas el precio en el speech: se agrega solo.")
+        r = self.c.post(inventario, json={**aprobado, "speech": partes})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["prenda"]["speech"]["gancho"], "Mira este vestido.")
+        self.assertEqual(self.c.post(inventario, json=aprobado).status_code, 409)
+        r = self.c.post(inventario, json={**aprobado, "dispositivo_id": "celular-dos"})
+        self.assertEqual(r.get_json()["prenda"]["estado"], "en_cola")
+        self.assertTrue(all(a["estimado"] for a in almacen.leer(pid)["aprobaciones"]))
+
+        almacen.crear("Otro vestido", f, [])
+        descartado = almacen.crear("Vestido descartado", f, [])["id"]
+        almacen.poner_estado(descartado, "descartado")
+        with mock.patch.object(precios, "sincronizar") as sincronizar:
+            r = self.c.get("/api/catalogo")
+            sincronizar.assert_not_called()
+        self.assertEqual(r.headers["Cache-Control"], "no-store")
+        datos = r.get_json()
+        self.assertEqual((datos["rol"], datos["remoto"]), ("admin", False))
+        self.assertEqual([t["id"] for t in datos["prendas"]], [pid])
+        tarjeta = datos["prendas"][0]
+        self.assertEqual(set(tarjeta), {"id", "codigo", "titulo", "precio", "talla", "tipo", "condicion",
+                                        "fotos", "speech", "estado", "publicada"})
+        self.assertEqual(tarjeta["talla"], "M")
+        self.assertFalse(tarjeta["publicada"])
+        self.assertIn("S/ 100.", tarjeta["speech"])
+        self.assertEqual(self.c.post(venta, json={"accion": "vendida"}).get_json()["prenda"]["estado"], "vendida")
+        self.assertEqual(self.c.post(venta, json={"accion": "vendida"}).status_code, 409)
+        self.assertEqual(self.c.get("/api/catalogo").get_json()["vendidas"][0]["id"], pid)
+        self.assertEqual(self.c.post(venta, json={"accion": "deshacer"}).status_code, 200)
+        self.assertEqual(almacen.leer(pid)["estado"], "en_cola")
+
+        almacen.poner_estado(pid, "error", "Falló la publicación")
+        almacen.actualizar(pid, lambda x: x["mercado"].update(fecha=viejo))
+        self.assertEqual([t["id"] for t in self.c.get("/api/catalogo").get_json()["prendas"]], [pid])
+        almacen.fijar_precio(pid, 110)
+        self.assertEqual(self.c.get("/api/catalogo").get_json()["prendas"], [])
+        almacen.poner_estado(pid, "publicando")
+        r = self.c.post(venta, json={"accion": "vendida"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.get_json()["error"], "Se está publicando ahora: espera a que termine.")
+
+        almacen.poner_estado(pid, "publicado")
+        self.assertIn("S/ 110.", self.c.get("/api/catalogo").get_json()["prendas"][0]["speech"])
+        r = self.c.post(inventario, json={"accion": "speech", "speech": {**partes, "pregunta": "¿Te interesa por 90 soles?"}})
+        self.assertEqual(r.status_code, 400)
+        r = self.c.post(inventario, json={"accion": "speech", "speech": None})
+        self.assertFalse(r.get_json()["prenda"]["speech_propio"])
+        self.assertEqual(self.c.post(venta, json={"accion": "vendida"}).status_code, 200)
+        self.assertEqual(almacen.leer(pid)["estado"], "por_quitar")
+        self.assertEqual(self.c.post(venta, json={"accion": "deshacer"}).status_code, 200)
+        self.assertEqual(almacen.leer(pid)["estado"], "publicado")
+        self.assertEqual(self.c.post(venta, json={"accion": "vendida"}).status_code, 200)
+        almacen.poner_estado(pid, "vendido", "quitada de Marketplace")
+        r = self.c.post(venta, json={"accion": "deshacer"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.get_json()["error"], "Ya se quitó de Marketplace. Avisa a quien administra para volver a publicarla.")
+        almacen.actualizar(pid, lambda x: x.update(vendido=viejo))
+        self.assertEqual(self.c.get("/api/catalogo").get_json()["vendidas"], [])
+
+    def test_permisos_vendedora(self):
+        import re
+
+        f = ficha.generar("vestido Zara negro talla M a 100 soles")
+        d = almacen.crear("Vestido Zara negro", f, [("01.jpg", _jpeg())])
+        pid, foto = d["id"], d["fotos"][0]
+        permitidas = {
+            "GET": {"/vender", "/api/catalogo", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
+                    "/manifest.json", "/service-worker.js", "/salir"},
+            "POST": {"/api/catalogo/<pid>", "/salir"},
+        }
+        valores = {"pid": pid, "nombre": foto, "archivo": "estilo.css"}
+        vendedora, admin = "identidad-v", "identidad-a"
+        with mock.patch.object(self.app.nube, "remoto", return_value=True), \
+                mock.patch.object(self.app.nube, "entrar", side_effect=lambda identidad, clave: identidad), \
+                mock.patch.object(self.app, "CORREOS", {admin}), \
+                mock.patch.object(self.app, "VENDEDORAS", {vendedora, admin}), \
+                mock.patch.dict(self.app.app.config, SECRET_KEY=os.urandom(16)):
+            r = self.c.post("/entrar", data={"correo": vendedora, "clave": "prueba"})
+            self.assertEqual(r.location, "/vender")
+            self.assertEqual(self.c.get("/salir").location, "/vender")
+            for regla in self.app.app.url_map.iter_rules():
+                for metodo in regla.methods:
+                    if regla.rule in permitidas.get(metodo, ()):
+                        continue
+                    ruta = re.sub(r"<(?:\w+:)?(\w+)>", lambda m: valores[m.group(1)], regla.rule)
+                    with self.subTest(ruta=ruta, metodo=metodo):
+                        r = self.c.open(ruta, method=metodo)
+                        if metodo != "GET" or ruta.startswith("/api/"):
+                            self.assertEqual(r.status_code, 403)
+                            if metodo != "HEAD":
+                                self.assertEqual(r.get_json()["error"], "Tu cuenta solo puede usar Vender.")
+                        else:
+                            self.assertEqual(r.location, "/vender")
+            self.assertEqual(self.c.get(f"/foto/{pid}/{foto}").status_code, 404)
+            self.assertEqual(self.c.get("/api/catalogo").get_json()["rol"], "vendedora")
+            almacen.poner_estado(pid, "publicado")
+            self.assertEqual(self.c.get(f"/foto/{pid}/error.png").status_code, 404)
+            r = self.c.get(f"/foto/{pid}/{foto}")
+            self.assertEqual(r.status_code, 200)
+            r.close()
+            self.assertEqual(self.c.post("/salir").location, "/entrar")
+            self.assertEqual(self.c.post("/entrar", data={"correo": admin, "clave": "prueba"}).location, "/inventario")
+            self.assertEqual(self.c.get("/salir").location, "/inventario")
+            self.assertEqual(self.c.get("/api/catalogo").get_json()["rol"], "admin")
+            with mock.patch.object(self.app, "_pc", return_value={"conectada": True}):
+                self.assertEqual(self.c.get("/api/pc").status_code, 200)
+
+    def test_speech_ia_sin_guardar(self):
+        f = ficha.generar("vestido Zara negro talla M a 100 soles")
+        pid = almacen.crear("Vestido Zara negro", f, [])["id"]
+        url = f"/api/inventario/{pid}/speech-ia"
+        partes = {"gancho": "Mira este vestido.", "beneficio": "", "pregunta": "¿Te lo separo?"}
+        with mock.patch.object(self.app.ia, "redactar_speech", return_value=partes) as redactar:
+            self.assertEqual(self.c.post(url).get_json(), {"ok": True, "speech": partes})
+            self.assertEqual(set(redactar.call_args.args[0]), {"titulo", "talla", "condicion", "descripcion"})
+        self.assertNotIn("speech", almacen.leer(pid))
+        with mock.patch.object(self.app.ia, "motor_de", return_value="hermes"), \
+                mock.patch.object(self.app.ia, "hermes_exe", return_value=None):
+            r = self.c.post(url)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Hermes", r.get_json()["error"])
+
+    def test_aprobaciones_simultaneas_y_validacion_final(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from revision_precio import fuentes
+        import mercado
+
+        f = ficha.generar("vestido Zara negro talla M a 100 soles")
+        d = almacen.crear("Vestido Zara negro", f, [("01.jpg", _jpeg())])
+        pid = d["id"]
+        originales = [{"titulo": "Vestido Zara negro nuevo", "precio": monto,
+                        "url": f"https://www.facebook.com/marketplace/item/{i + 10}"}
+                       for i, monto in enumerate((80, 100, 120))]
+        d = almacen.actualizar(pid, lambda d: d.update(mercado={"consulta": mercado.consulta_de(d),
+                                "fecha": almacen.ahora(), "precio": 90, "muestras": originales}))
+        firma = fuentes(d)["firma"]
+        url = f"/api/inventario/{pid}"
+        publicacion = {"marketplace": "facebook", "ids": [pid]}
+        with mock.patch.object(self.app.monitor_sesion, "verificar", return_value=(True, "")), \
+                mock.patch.object(self.app, "_lanzar", return_value=True) as lanzar, \
+                mock.patch.object(self.app, "corriendo", return_value=None):
+            self.assertEqual(self.c.post("/api/publicar", json=publicacion).status_code, 409)
+            self.assertEqual(almacen.leer(pid)["estado"], "borrador")
+            barrera = Barrier(2, timeout=5)
+
+            def confirmar(device):
+                barrera.wait()
+                with self.app.app.test_client() as c:
+                    return c.post(url, json={"accion": "aprobar", "precio": 100,
+                                  "fuentes": firma, "dispositivo_id": device}).status_code
+
+            with ThreadPoolExecutor(max_workers=2) as ejecutor:
+                self.assertEqual(list(ejecutor.map(confirmar, ("celular-uno", "celular-dos"))), [200, 200])
+            self.assertTrue(almacen.puede_publicar(almacen.leer(pid)))
+            self.assertEqual(self.c.post("/api/publicar", json=publicacion).status_code, 200)
+            lanzar.assert_called_once()
+            almacen.fijar_precio(pid, 110, "test", precio_manual=True)
+            self.assertEqual(self.c.post("/api/publicar", json=publicacion).status_code, 409)
+            self.assertEqual(lanzar.call_count, 1)
+            from publicar_marketplace import tomar_ficha_para_publicar
+            self.assertIsNone(tomar_ficha_para_publicar(pid))
+
+    def test_monitor_bloqueado_y_mercado_libre_sin_previsualizacion(self):
+        import monitor_sesion
+        import publicar_marketplace
+        from types import SimpleNamespace
+
+        config = {"monitor": {"activo": True, "cuenta": "qa-market"}}
+        registrada = {"id": "qa-market", "perfil": {"ruta": str(self.tmp)}}
+        with mock.patch.object(monitor_sesion, "_registro", return_value=registrada), \
+                mock.patch.object(monitor_sesion, "cuentas") as cuentas:
+            cuentas.return_value = []
+            self.assertFalse(monitor_sesion.verificar(config)[0])
+            self.assertFalse(monitor_sesion.verificar({})[0])
+            for estado in ("captcha", "descanso", "ocupada", "falla", "parcial", "apagada"):
+                cuentas.return_value = [{"id": "qa-market", "estado": estado, "sesion": "cargada"}]
+                self.assertFalse(monitor_sesion.verificar(config)[0], estado)
+            cuentas.return_value = [{"id": "qa-market", "estado": "activa", "sesion": "no"}]
+            self.assertFalse(monitor_sesion.verificar(config)[0])
+            cuentas.return_value[0]["sesion"] = "cargada"
+            self.assertTrue(monitor_sesion.verificar(config)[0])
+        with mock.patch.object(self.app, "_lanzar") as lanzar, mock.patch.object(self.app, "corriendo", return_value=None):
+            self.assertEqual(self.c.post("/api/publicar", json={"marketplace": "otro"}).status_code, 400)
+            self.assertEqual(self.c.post("/api/publicar", json={"marketplace": "mercadolibre", "modo": "revisar"}).status_code, 409)
+            lanzar.assert_not_called()
+        with mock.patch.object(publicar_marketplace, "log"):
+            self.assertEqual(publicar_marketplace.publicar_mercadolibre(SimpleNamespace(revisar=True)), 1)
+
+    def test_opciones_inicio_no_depende_del_monitor(self):
+        with mock.patch.object(self.app.monitor_sesion, "cuentas", return_value=[]) as consultar:
+            r = self.c.get("/api/opciones?inicio=1")
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("categorias", r.get_json())
+            self.assertIsNone(r.get_json()["monitor_estado"])
+            consultar.assert_not_called()
+            self.assertEqual(self.c.get("/api/opciones").status_code, 200)
+            consultar.assert_called_once()
+
+    def test_opciones_solo_cuentas_disponibles(self):
+        monitor = self.app.monitor_sesion
+        filas = [{"id": cid, "estado": estado, "sesion": "cargada"}
+                 for cid, estado in (("qa-activa", "activa"), ("qa-ocupada", "ocupada"), ("marketplace", "activa"))]
+        registros = {fila["id"]: {"id": fila["id"], "perfil": {"ruta": str(self.tmp)}} for fila in filas[:2]}
+        cfg = {"monitor": {"activo": True, "cuenta": "qa-ocupada"}}
+        with mock.patch.object(monitor, "_registro", side_effect=lambda cid: registros.get(cid, {})), \
+                mock.patch.object(monitor, "cuentas", return_value=filas), \
+                mock.patch.object(almacen, "config", return_value=cfg):
+            datos = self.c.get("/api/opciones").get_json()
+        self.assertEqual([c["id"] for c in datos["monitor_cuentas"]], ["qa-activa"])
+        self.assertEqual(datos["monitor_estado"]["texto"], "Cuenta no disponible por su estado en el Monitor")
+
+    def test_rechaza_sin_foto_y_crea_borrador_sin_precio(self):
         f = ficha.generar("polo negro talla M 20 soles")
         r = self.c.post("/api/prendas", data={"ficha": json.dumps(f)}, content_type="multipart/form-data")
         self.assertEqual(r.status_code, 400)
         f["precio"] = None
         r = self.c.post("/api/prendas", data={"ficha": json.dumps(f), "fotos": [(io.BytesIO(_jpeg()), "a.jpg")]},
                         content_type="multipart/form-data")
-        self.assertIn("precio", r.get_json()["error"])
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["prenda"]["estado"], "borrador")
+        self.assertEqual(r.get_json()["prenda"]["ficha"]["precio"], 0)
 
     def test_rechaza_archivo_que_no_es_foto(self):
         f = ficha.generar("polo negro talla M 20 soles")
@@ -318,6 +610,30 @@ class IaTests(unittest.TestCase):
     def test_motor_por_defecto_es_hermes(self):
         self.assertEqual(self.ia.motor_de({}), "hermes")
         self.assertEqual(self.ia.motor_de({"ia_motor": "otro"}), "hermes")
+
+    def test_speech_con_motores_simulados(self):
+        datos = {"titulo": "Vestido Zara", "talla": "M", "condicion": "Nuevo",
+                 "descripcion": "Vestido negro. Precio: S/ 100.", "id": "interno", "precio": 100}
+        partes = {"gancho": "Mira este vestido Zara.", "beneficio": "Está nuevo.", "pregunta": "¿Te lo separo?"}
+        salida = mock.Mock(returncode=0, stdout=json.dumps(partes, indent=2), stderr="")
+        with mock.patch.object(self.ia, "hermes_exe", return_value="hermes.exe"), \
+                mock.patch("subprocess.run", return_value=salida) as run:
+            self.assertEqual(self.ia.redactar_speech(datos, "hermes"), partes)
+            prompt = run.call_args.args[0][2]
+            self.assertNotIn("S/ 100", prompt)
+            self.assertNotIn("interno", prompt)
+        with mock.patch.object(self.ia, "clave", return_value="clave-de-prueba"), \
+                mock.patch("anthropic.Anthropic") as cliente:
+            bloque = mock.Mock(type="text", text=json.dumps(partes))
+            consulta = cliente.return_value.beta.messages.create
+            consulta.return_value = mock.Mock(stop_reason="end_turn", content=[bloque])
+            self.assertEqual(self.ia.redactar_speech(datos), partes)
+            entrada = consulta.call_args.kwargs["messages"][0]["content"][0]["text"]
+            self.assertEqual(set(json.loads(entrada)), {"titulo", "talla", "condicion", "descripcion"})
+            self.assertNotIn("S/ 100", entrada)
+            bloque.text = json.dumps({**partes, "beneficio": "Solo 30 soles."})
+            with self.assertRaisesRegex(self.ia.ErrorIA, "No escribas el precio"):
+                self.ia.redactar_speech(datos)
 
     def test_rechazo_da_mensaje_claro(self):
         self.ia.guardar_clave("sk-ant-prueba")
@@ -422,6 +738,53 @@ class AutomaticoTests(unittest.TestCase):
         self.assertEqual(self.auto.importar_drive_nuevos(), 0)
 
 
+class SesionPreciosTests(unittest.TestCase):
+    """Buscar precios usa la sesión del Monitor, por turnos y sin cambiar de cuenta."""
+
+    SESION = {"cuenta": "cuenta-x", "nombre": "X", "perfil": "p", "perfil_directorio": "", "motivo": ""}
+
+    def test_sin_servicio_o_con_monitor_caido_da_motivo(self):
+        import monitor_sesion
+        self.assertTrue(monitor_sesion.sesion_precios({"monitor": {}})["motivo"])
+        reparto = mock.Mock(sesion_de_servicio=mock.Mock(return_value={"motivo": "el monitor no respondió"}))
+        with mock.patch.object(monitor_sesion, "_reparto", return_value=reparto):
+            r = monitor_sesion.sesion_precios({"monitor": {"servicio_precios": "s"}})
+        self.assertEqual(r["motivo"], "el monitor no respondió")
+
+    def test_turno_se_suelta_aunque_falle(self):
+        import monitor_sesion
+        reparto = mock.Mock(tomar_perfil=mock.Mock(side_effect=[False, True]))
+        with mock.patch.object(monitor_sesion, "_reparto", return_value=reparto), \
+                mock.patch.object(monitor_sesion.time, "sleep"):
+            with self.assertRaises(ValueError):
+                with monitor_sesion.turno_perfil(self.SESION):
+                    raise ValueError
+        reparto.soltar_perfil.assert_called_once_with("p", "")
+        reparto.retirar_pedido.assert_called_once_with("p", "")
+
+    def test_turno_ocupado_no_suelta_lo_ajeno(self):
+        import monitor_sesion
+        reparto = mock.Mock(tomar_perfil=mock.Mock(return_value=False))
+        with mock.patch.object(monitor_sesion, "_reparto", return_value=reparto):
+            with self.assertRaises(TimeoutError):
+                with monitor_sesion.turno_perfil(self.SESION, espera=0):
+                    self.fail("no debía entrar")
+        reparto.soltar_perfil.assert_not_called()
+        reparto.retirar_pedido.assert_called_once()
+
+    def test_no_abre_perfil_con_chromium_mas_viejo(self):
+        import marketplace_bot
+        with tempfile.TemporaryDirectory() as d:
+            perfil, chrome = Path(d) / "perfil", Path(d) / "chrome"
+            perfil.mkdir(); chrome.mkdir()
+            (perfil / "Last Version").write_text("159.0.1.2", encoding="utf-8")
+            (chrome / "158.0.1.2.manifest").touch()
+            with self.assertRaises(marketplace_bot.ErrorMarketplace):
+                marketplace_bot._exigir_version(perfil, chrome / "chrome.exe")
+            (chrome / "159.0.1.2.manifest").touch()
+            marketplace_bot._exigir_version(perfil, chrome / "chrome.exe")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -444,6 +807,145 @@ class ImportarDriveTests(unittest.TestCase):
         orden = sorted((Path(n) for n in nombres), key=imp._orden)
         self.assertEqual([p.name for p in orden],
                          ["prenda_1_100.jpg", "prenda_1_100 (1).jpg", "prenda_1_100 (2).jpg", "prenda_1_100 (10).jpg"])
+
+    def test_una_foto_sin_nombre_clasico_es_una_prenda(self):
+        """Fotos finales sin «prenda_<n>_<precio>» no se mezclan: una imagen = una ficha."""
+        import importar_drive as imp
+        from pathlib import Path
+        from PIL import Image
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "vestido").mkdir()
+        Image.new("RGB", (20, 20), "red").save(tmp / "vestido" / "IMG_1.jpg")
+        Image.new("RGB", (20, 20), "blue").save(tmp / "vestido" / "IMG_2.jpg")
+        (tmp / "vestido" / "precio.txt").write_text("80", encoding="utf-8")
+        (tmp / "pantalon").mkdir()
+        Image.new("RGB", (20, 20), "green").save(tmp / "pantalon" / "a.jpg")
+        (tmp / "precios.csv").write_text("carpeta,precio\npantalon,120\n", encoding="utf-8")
+        # foto suelta en la raíz: no agrupa
+        Image.new("RGB", (20, 20), "yellow").save(tmp / "suelta.jpg")
+
+        grupos, sueltos = imp.agrupar(tmp)
+        self.assertEqual(len(grupos), 4)  # dos vestidos distintos, un pantalón y una foto suelta
+        self.assertTrue(all(len(g["fotos"]) == 1 for g in grupos.values()))
+        # El precio viene de precio.txt / precios.csv
+        precios = {next(iter(g["precios"])) if g["precios"] else None: [p.name for p in g["fotos"]]
+                   for g in grupos.values()}
+        self.assertIn(80, precios)
+        self.assertIn(120, precios)
+        self.assertIn("suelta.jpg", [p.name for g in grupos.values() for p in g["fotos"]])
+        self.assertEqual(sueltos, [])
+
+    def test_una_foto_drive_no_se_duplica_si_cambia_el_nombre(self):
+        """La huella de contenido conserva la ficha aunque Drive renombre el archivo."""
+        import importar_drive as imp
+        import almacen
+        from pathlib import Path
+        from PIL import Image
+
+        espacio = tempfile.TemporaryDirectory()
+        self.addCleanup(espacio.cleanup)
+        tmp = Path(espacio.name)
+        prendas = tmp / "prendas"
+        config = tmp / "config.json"
+        config.write_text(json.dumps({"vendedor": {}}, ensure_ascii=False), encoding="utf-8")
+        foto = tmp / "lote" / "IMG_001.jpg"
+        foto.parent.mkdir(parents=True)
+        Image.new("RGB", (20, 20), "green").save(foto)
+        parches = [
+            mock.patch.object(almacen, "PRENDAS", prendas),
+            mock.patch.object(almacen, "CONFIG", config),
+            mock.patch.object(imp, "_texto_ia", lambda fb, cfg: "Vestido azul talla S"),
+            mock.patch.object(imp, "_texto_ocr", lambda fotos: ""),
+        ]
+        for p in parches:
+            p.start()
+        try:
+            copia = foto.with_name("copia.jpg")
+            shutil.copyfile(foto, copia)
+            self.assertEqual(imp.importar(foto.parent), 1)
+            renombrada = foto.with_name("otro_nombre.jpg")
+            foto.rename(renombrada)
+            self.assertEqual(imp.importar(foto.parent), 0)
+            self.assertEqual(len(almacen.todas()), 1)
+            actual = almacen.todas()[0]
+            # Simula una ficha migrada que conserva su clave anterior y su número.
+            almacen.actualizar(actual["id"], lambda d: d.update(origen="drive:prenda_62806d_30_0"))
+            self.assertEqual(imp.pendientes_drive(foto.parent), [])
+            self.assertEqual(imp.importar(foto.parent, solo_ver=True), 0)
+            self.assertEqual(imp.importar(foto.parent), 0)
+            d = almacen.leer(actual["id"])
+            self.assertEqual(d["origen"], "drive:prenda_62806d_30_0")
+            self.assertEqual(d["numero_prenda"], actual["numero_prenda"])
+            self.assertEqual(d["fotos"], ["01.jpg"])
+        finally:
+            for p in parches:
+                p.stop()
+
+    def test_carpeta_sin_precio_queda_en_borrador_con_precio_cero(self):
+        """Carpeta sin precio: se importa con precio 0 y NO marcado a mano, para que la búsqueda de
+        precio de mercado (internet) lo proponga; no se publica a 0 porque validar() exige precio > 0."""
+        import importar_drive as imp
+        import almacen
+        import precios
+        from pathlib import Path
+        from unittest import mock
+        from PIL import Image
+        import tempfile, json
+
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "camisa").mkdir()
+        Image.new("RGB", (20, 20), "green").save(tmp / "camisa" / "f1.jpg")
+        prendas = tmp / "prendas"
+        config = tmp / "config.json"
+        config.write_text(json.dumps({"vendedor": {}}, ensure_ascii=False), encoding="utf-8")
+        parches = [
+            mock.patch.object(almacen, "PRENDAS", prendas),
+            mock.patch.object(almacen, "CONFIG", config),
+            mock.patch.object(imp, "_texto_ia", lambda fb, cfg: "Camisa azul de algodón para hombre"),
+            mock.patch.object(imp, "_texto_ocr", lambda fotos: ""),
+        ]
+        for p in parches:
+            p.start()
+        try:
+            n = imp.importar(tmp)
+            self.assertEqual(n, 1)
+            d = almacen.todas()[0]
+            self.assertEqual(d["ficha"]["precio"], 0)
+            self.assertFalse(d.get("precio_manual"))  # no manual: deja que internet lo proponga
+            self.assertEqual(d["estado"], "borrador")
+            # validar() lo bloquea para publicar mientras no tenga precio (no se publica a 0)
+            self.assertTrue(any("precio" in e for e in __import__("ficha").validar(d["ficha"])))
+        finally:
+            for p in parches:
+                p.stop()
+
+    def test_sin_precio_se_propone_con_mercado(self):
+        """Una prenda sin precio (no manual) sí recibe propuesta cuando hay dato de mercado de internet."""
+        import ficha
+        d = {"id": "X", "estado": "borrador", "precio_manual": False, "descuento": None,
+             "ficha": {"titulo": "Vestido largo azul para mujer", "precio": 0,
+                       "descripcion": "Vestido largo azul para mujer talla S", "estado": "Nuevo"},
+             "descripcion_original": "Vestido largo azul para mujer, talla S",
+             "mercado": {"precio": 120, "mediana": 130, "descuento": 10, "n": 15,
+                         "min": 100, "max": 160, "consulta": "vestido", "fecha": "2026-12-18T10:00:00"}}
+        import precios
+        s = precios.sugerir(d, [d])
+        self.assertGreater(s["precio"], 0)
+        self.assertEqual(s["fuente"], "mercado")
+
+    def test_descripcion_lleva_fecha_de_carga(self):
+        """La descripción que se publica incluye «📅 Fecha de carga» y no se duplica."""
+        import ficha
+        f = ficha.generar("Polo oversize algodón negro y blanco tallas S M L XL a 25 soles")
+        f["creado"] = "2026-12-18T18:30:00"
+        ficha.con_fecha_carga(f)
+        self.assertIn("📅 Fecha de carga:", f["descripcion"])
+        self.assertIn("18 dic 2026", f["descripcion"])
+        antes = f["descripcion"]
+        ficha.con_fecha_carga(f)  # idempotente
+        self.assertEqual(f["descripcion"], antes)
 
 
 class AbrigoTests(unittest.TestCase):
@@ -476,6 +978,28 @@ class MercadoTests(unittest.TestCase):
         import mercado
         self.assertEqual(mercado.consulta_de(self.prenda("Vestido Zara cut-out verde neón · talla S")), "vestido zara")
         self.assertEqual(mercado.consulta_de(self.prenda("Cosa Zara rara")), "")  # tipo desconocido: no se busca
+
+    def test_consulta_mercado_indicada(self):
+        import mercado
+        d = self.prenda("Vestido Guess", consulta_mercado="  Cárdigan  de Punto ZARA ")
+        self.assertEqual(mercado.consulta_de(d), "cárdigan de punto zara")
+        self.assertEqual(mercado.palabra_de(d), "cardigan")
+        self.assertEqual(mercado.marca_de(d), "zara")
+        self.assertEqual(mercado.detalles_de(d), ("punto",))
+        d["consulta_mercado"] = "vestido satinado"
+        self.assertEqual(mercado.marca_de(d), "guess")
+
+    def test_detalles_se_aplican_desde_tres_coincidencias(self):
+        import mercado
+        m = self.muestras(("Mono Zara satinado", 60), ("Enterizo Zara satín", 65),
+                          ("Mono Zara satén", 70), ("Enterizo Zara casual", 85),
+                          ("Mono Zara azul", 90))
+        r = mercado.calcular(m, "mono", "zara", detalles=("satinado",))
+        self.assertEqual((r["n"], r["mediana"]), (3, 65))
+        self.assertIn("detalles de la consulta", r["razon"])
+        r = mercado.calcular(m[1:], "enterizo", "zara", detalles=("satinado",))
+        self.assertEqual((r["n"], r["mediana"]), (4, 77.5))
+        self.assertNotIn("detalles de la consulta", r["razon"])
 
     def test_mediana_menos_diez(self):
         import mercado
@@ -539,6 +1063,20 @@ class MercadoTests(unittest.TestCase):
         # si cambió la prenda (otra consulta), el precio de mercado viejo ya no vale
         d["ficha"]["titulo"] = "Vestido Guess blanco"
         self.assertNotEqual(precios.sugerir(d).get("fuente"), "mercado")
+
+    def test_ia_es_segunda_opinion(self):
+        import precios
+        import revision_precio
+        d = self.prenda("Vestido Zara", descuento=0,
+                        mercado={"precio": 90, "mediana": 100, "consulta": "vestido zara", "min": 50, "max": 150},
+                        debate_precio={"recomendado": 60, "firma": "qa"})
+        with mock.patch.object(revision_precio, "fuentes", return_value={"firma": "qa"}):
+            s = precios.sugerir(d)
+            self.assertEqual((s["precio"], s["ia_recomendado"]), (100, 60))
+            self.assertTrue(s["revisar_ia"])
+            self.assertIn("Segunda opinión de las IA: S/ 60.", s["razon"])
+            d["debate_precio"]["recomendado"] = 75
+            self.assertFalse(precios.sugerir(d).get("revisar_ia", False))
 
     def test_pendientes_solo_por_aprobar_y_sin_busqueda_reciente(self):
         import mercado
@@ -723,6 +1261,18 @@ class TiendaTests(unittest.TestCase):
         self.assertEqual((s["referencia"], s["fuente"]), (295, "tienda"))  # precio confiable
         self.assertEqual((s["descuento"], s["precio"]), (10, 265))          # y luego el descuento: 295 − 10 %
         self.assertGreaterEqual(s["confianza"], 2)
+        d["mercado"].update(precio=90, mediana=100, min=60, max=120)
+        with mock.patch.object(precios, "piso_tienda", return_value=50.0):
+            s = precios.sugerir(d)
+        self.assertEqual((s["fuente"], s["referencia"], s["precio"]), ("mercado", 100, 90))
+        self.assertIn("como referencia", s["razon"])
+        d["mercado"]["precio"] = 0
+        d["sugerido_manual"] = {"precio": 140}  # estimado mirando la foto: la tienda no lo sube
+        with mock.patch.object(precios, "piso_tienda", return_value=50.0):
+            s = precios.sugerir(d)
+        self.assertEqual((s["fuente"], s["referencia"], s["precio"]), ("estimado", 140, 125))
+        self.assertIn("como referencia", s["razon"])
+        del d["sugerido_manual"]
         d["ficha"]["estado"] = "Usado - Buen estado"  # usada: el piso de tienda no aplica
         with mock.patch.object(precios, "piso_tienda", return_value=50.0):
             self.assertNotEqual(precios.sugerir(d).get("fuente"), "tienda")

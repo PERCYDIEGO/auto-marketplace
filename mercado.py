@@ -31,7 +31,9 @@ _USADA = re.compile(r"\b(usad[oa]s?|poco uso|un uso|segunda mano|semi ?nuev[oa]|
 _RUIDO = re.compile(r"\b(lote|pack|paquete|por mayor|docena|busco|alquil\w*|alquiler|nin[ao]s?|bebe|\d+ anos)\b")
 # Otras prendas: si el título dice «blazer vestido», no es un vestido.
 _OTRAS = ["blazer", "falda", "casaca", "chompa", "polo", "blusa", "pantalon", "short", "jean", "abrigo",
-          "chaleco", "polera", "camisa", "enterizo", "body", "vestido", "conjunto", "top", "legging", "jogger"]
+          "chaleco", "polera", "camisa", "enterizo", "mono", "cardigan", "body", "vestido", "conjunto", "top",
+          "legging", "jogger"]
+_CONECTORES = {"a", "al", "con", "de", "del", "el", "en", "la", "las", "los", "o", "para", "por", "sin", "un", "una", "y"}
 
 
 def leer_precio(texto: str) -> int:
@@ -79,11 +81,13 @@ def descuento() -> float:
 def marca_de(d: dict) -> str:
     import precios
     f = d.get("ficha") or {}
-    texto = _sin_tildes(f"{f.get('titulo', '')} {f.get('descripcion', '')} {d.get('descripcion_original', '')}".lower())
-    for patron, _, _ in precios.MARCAS:
-        m = re.search(patron, texto)
-        if m:
-            return m.group(1)
+    ficha = f"{f.get('titulo', '')} {f.get('descripcion', '')} {d.get('descripcion_original', '')}"
+    for texto in (_consulta_indicada(d), ficha):
+        texto = _sin_tildes(texto.lower())
+        for patron, _, _ in precios.MARCAS:
+            m = re.search(patron, texto)
+            if m:
+                return m.group(1)
     return ""
 
 
@@ -91,9 +95,16 @@ def marca_de(d: dict) -> str:
 COMO_LO_LLAMAN = {"body": r"\bbody\b", "blazer": r"\bblazer\b", "parka": r"\bparka\b"}
 
 
+def _consulta_indicada(d: dict) -> str:
+    return " ".join(str(d.get("consulta_mercado") or "").lower().split())
+
+
 def palabra_de(d: dict) -> str:
     """La palabra de la prenda con la que se busca y se filtra («vestido», «body»). '' si no se sabe."""
     import precios
+    consulta = _consulta_indicada(d)
+    if consulta:
+        return _sin_tildes(consulta.split()[0])
     tipo = precios.tipo_de(d)
     if not tipo:
         return ""
@@ -106,8 +117,22 @@ def palabra_de(d: dict) -> str:
 
 def consulta_de(d: dict) -> str:
     """Lo que se busca en Marketplace: prenda + marca («vestido zara»). '' si no se sabe qué prenda es."""
+    consulta = _consulta_indicada(d)
+    if consulta:
+        return consulta
     palabra = palabra_de(d)
     return " ".join(x for x in (palabra, marca_de(d)) if x) if palabra else ""
+
+
+def detalles_de(d: dict) -> tuple[str, ...]:
+    consulta = _sin_tildes(_consulta_indicada(d))
+    palabras = re.findall(r"\b\w+\b", consulta)
+    marca = set(re.findall(r"\b\w+\b", marca_de(d))) if palabras else set()
+    return tuple(p for p in palabras[1:] if p not in marca and p not in _CONECTORES)
+
+
+def _raiz_detalle(palabra: str) -> str:
+    return "satin" if palabra.startswith(("satin", "saten")) else palabra[:5]
 
 
 def url_busqueda(consulta: str) -> str:
@@ -118,17 +143,36 @@ def _redondear(n: float) -> int:
     return max(5, int(round(n / 5.0)) * 5)
 
 
+def _comparabilidad(muestra: dict, tipo: str, marca: str, nueva: bool) -> str:
+    """Explica por qué un anuncio quedó dentro de los comparables."""
+    criterios = [f"tipo «{tipo.lower()}»"]
+    if marca:
+        criterios.append(f"marca «{marca.title()}»")
+    if nueva:
+        titulo = _sin_tildes(str(muestra.get("titulo") or "").lower())
+        if _NUEVA.search(titulo) and not _USADA.search(titulo):
+            criterios.append("estado nuevo")
+        elif _USADA.search(titulo):
+            criterios.append("estado usado como referencia secundaria")
+        else:
+            criterios.append("estado no indicado como referencia secundaria")
+    return "Coincide por " + ", ".join(criterios) + "."
+
+
 def _es_esa_prenda(titulo: str, t: str) -> bool:
     """¿El anuncio es de esa prenda (y no un lote, de niños o «blazer vestido»)?"""
     raiz = t[:-1] if len(t) > 4 else t  # «vestido» también encuentra «vestidos»
-    if raiz not in titulo or _RUIDO.search(titulo):
+    equivalentes = {"mono", "enterizo"} if t in {"mono", "enterizo"} else {t}
+    coincide = (re.search(r"\b(mono|enterizo)s?\b", titulo) if len(equivalentes) > 1 else raiz in titulo)
+    if not coincide or _RUIDO.search(titulo):
         return False
     if t == "conjunto":  # un conjunto nombra sus piezas («blusa + pantalón»)
         return True
-    return not any(re.search(rf"\b{o}(s|es)?\b", titulo) for o in _OTRAS if o != t and not o.startswith(raiz[:5]))
+    return not any(re.search(rf"\b{o}(s|es)?\b", titulo) for o in _OTRAS
+                   if o not in equivalentes and not o.startswith(raiz[:5]))
 
 
-def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10, nueva: bool = False) -> dict:
+def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10, nueva: bool = False, detalles=()) -> dict:
     """De los resultados de la búsqueda saca {"precio", "mediana", "n", "min", "max", "muestras", "razon"}.
     precio = 0 si no hay suficientes parecidos para confiar."""
     t = _sin_tildes(tipo.lower())
@@ -142,27 +186,36 @@ def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10,
     solo_nuevas = nueva and len(nuevas) >= MIN_MUESTRAS
     if solo_nuevas:
         usadas = nuevas
+    nota_detalles = ""
+    if detalles:
+        raices = {_raiz_detalle(_sin_tildes(p.lower())) for p in detalles}
+        detalladas = [m for m in usadas if raices.intersection(
+            _raiz_detalle(p) for p in re.findall(r"\b\w+\b", _sin_tildes(m["titulo"].lower())))]
+        if len(detalladas) >= MIN_MUESTRAS:
+            usadas = detalladas
+            nota_detalles = f" Se compararon solo anuncios con detalles de la consulta ({', '.join(detalles)})."
+    for muestra in usadas:
+        muestra.setdefault("comparabilidad", _comparabilidad(muestra, tipo, marca, nueva))
     if len(usadas) >= MIN_MUESTRAS:
         # Fuera los extremos (el «S/ 1» de gancho y el lote de 10 prendas).
         med = statistics.median(m["precio"] for m in usadas)
         usadas = [m for m in usadas if med * 0.4 <= m["precio"] <= med * 2.5]
     if len(usadas) < MIN_MUESTRAS:
-        return {"precio": 0, "mediana": 0, "n": len(usadas), "min": 0, "max": 0, "muestras": usadas[:5],
+        return {"precio": 0, "mediana": 0, "n": len(usadas), "min": 0, "max": 0, "muestras": usadas,
                 "razon": (f"En Marketplace Lima no hubo {quien} para comparar." if not usadas else
-                          f"En Marketplace Lima solo hubo {len(usadas)} {quien} para comparar (hacen falta {MIN_MUESTRAS}).")}
+                          f"En Marketplace Lima solo hubo {len(usadas)} {quien} para comparar (hacen falta {MIN_MUESTRAS}).")
+                         + nota_detalles}
     usadas.sort(key=lambda m: m["precio"])
     med = statistics.median(m["precio"] for m in usadas)
     precio = _redondear(med * (1 - descuento / 100))
     cuales = f"{quien} nuevos" if solo_nuevas else quien
     razon = (f"En Marketplace Lima hay {len(usadas)} {cuales} parecidos, de S/ {usadas[0]['precio']} a "
-             f"S/ {usadas[-1]['precio']}; la mitad cuesta menos de S/ {round(med)}.")
+             f"S/ {usadas[-1]['precio']}; la mitad cuesta menos de S/ {round(med)}.") + nota_detalles
     if nueva and not solo_nuevas:
         razon += (" Ojo: casi todos esos anuncios son de ropa de segunda mano y la tuya es nueva:"
                   " puede valer más.")
-    # Se guardan unas pocas de referencia, repartidas de la más barata a la más cara.
-    paso = max(1, len(usadas) // 5)
     return {"precio": precio, "mediana": med, "n": len(usadas), "min": usadas[0]["precio"],
-            "max": usadas[-1]["precio"], "solo_nuevas": solo_nuevas, "muestras": usadas[::paso][:5], "razon": razon}
+            "max": usadas[-1]["precio"], "solo_nuevas": solo_nuevas, "muestras": usadas, "razon": razon}
 
 
 def vigente(d: dict) -> bool:

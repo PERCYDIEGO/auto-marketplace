@@ -7,7 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/ui/estilo.css">
+<script src="/ui/tema.js?v=20261222vender1"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261222vender1">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
@@ -21,9 +22,10 @@
     <a href="/"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
     <a href="/inventario"><i class="ph ph-package" aria-hidden="true"></i><span>Inventario</span></a>
     <a href="/mensajes" aria-current="page"><i class="ph ph-chats-circle" aria-hidden="true"></i><span>Mensajes</span><b class="nav-num" data-nav-num hidden></b></a>
+    <a class="vd-nav" href="/vender"><i class="ph ph-hand-heart" aria-hidden="true"></i><span>Vender</span></a>
   </nav>
   <span class="estado-pub" id="estado-pub" aria-live="polite"><span class="punto"></span><span id="estado-txt">En espera</span></span>
-  <button type="button" class="btn btn-ghost btn-icon" id="tema" aria-label="Cambiar tema claro u oscuro"><i class="ph ph-moon"></i></button>
+  <div class="tema-control" id="tema"><button type="button" aria-label="Cambiar tema" aria-controls="temas-panel" aria-expanded="false"><span aria-hidden="true">☀</span></button><div class="temas-panel" id="temas-panel" role="group" aria-label="Temas" hidden></div></div>
 </header>
 
 <main class="page" id="contenido">
@@ -50,7 +52,7 @@
 </main>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/mensajes.js"></script>
-<script src="/ui/nav.js"></script>
+<script src="/ui/mensajes.js?v=20261222vender1"></script>
+<script src="/ui/nav.js?v=20261222vender1"></script>
 </body>
 </html>

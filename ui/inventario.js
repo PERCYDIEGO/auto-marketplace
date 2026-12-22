@@ -2,7 +2,8 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const soles = n => "S/ " + Number(n || 0).toLocaleString("es-PE");
-const st = { prendas: [], firma: "", filtro: "activas", q: "", publicador: null, valores: {}, enVuelo: new Set(), error: false, resumenDicho: "" };
+const PUBLICAR_PAGE = location.pathname === "/publicar";
+const st = { prendas: [], firma: "", filtro: PUBLICAR_PAGE ? "aprobar" : "activas", q: "", publicador: null, valores: {}, enVuelo: new Set(), error: false, resumenDicho: "" };
 
 /* ---------- utilidades ---------- */
 function toast(msg, icon = "check-circle", accion = null) {
@@ -13,11 +14,30 @@ function toast(msg, icon = "check-circle", accion = null) {
     const b = document.createElement("button"); b.type = "button"; b.className = "toast-acc"; b.textContent = accion.texto;
     b.onclick = () => { t.remove(); accion.fn(); };
     t.append(b);
+    const cerrar = document.createElement("button");
+    cerrar.type = "button"; cerrar.className = "toast-acc"; cerrar.textContent = "Cerrar";
+    cerrar.onclick = () => t.remove();
+    t.append(cerrar);
+  } else {
+    setTimeout(() => t.remove(), 5500);
   }
-  setTimeout(() => t.remove(), accion ? 9000 : 5500);
   $("toasts").append(t);
 }
 const REMOTO = !["127.0.0.1", "localhost"].includes(location.hostname);
+const DISPOSITIVO_KEY = "auto-marketplace-dispositivo-id";
+function dispositivoId() {
+  try {
+    let id = localStorage.getItem(DISPOSITIVO_KEY);
+    if (!id) {
+      id = globalThis.crypto?.randomUUID?.() ||
+        ("cel-" + Math.random().toString(36).slice(2) + Date.now().toString(36));
+      localStorage.setItem(DISPOSITIVO_KEY, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
 async function api(url, cuerpo) {
   const op = cuerpo === undefined ? { cache: "no-store" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
@@ -29,18 +49,6 @@ async function api(url, cuerpo) {
 }
 function ocupado(btn, si) { if (!btn) return; btn.disabled = si; si ? btn.setAttribute("aria-busy", "true") : btn.removeAttribute("aria-busy"); }
 
-/* ---------- tema (mismo que la página principal) ---------- */
-function aplicarTema(t) {
-  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  const oscuro = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  $("tema").querySelector("i").className = "ph ph-" + (oscuro ? "sun" : "moon");
-}
-try { aplicarTema(localStorage.getItem("am-tema")); } catch { aplicarTema(null); }
-$("tema").onclick = () => {
-  const oscuro = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  const nuevo = oscuro ? "light" : "dark"; aplicarTema(nuevo);
-  try { localStorage.setItem("am-tema", nuevo); } catch {}
-};
 
 /* ---------- grupos ---------- */
 const CERRADA = ["vendido", "por_quitar", "descartado"];
@@ -89,6 +97,17 @@ function resumen() {
 
   const dicho = `${st.prendas.filter(ACTIVA).length} disponibles` + (partes.length ? " · " + partes.join(" · ") : "");
   if (dicho !== st.resumenDicho) { st.resumenDicho = dicho; $("inv-estado").textContent = dicho; }
+
+  // Aviso de fotos nuevas en Drive que aún no se han importado.
+  const pendDrive = st.drivePend || [];
+  const bp = $("drive-pend");
+  if (bp) {
+    bp.hidden = !pendDrive.length;
+    if (pendDrive.length) {
+      $("drive-pend-t").textContent = pendDrive.length === 1 ? "Foto nueva en Drive" : `${pendDrive.length} fotos nuevas en Drive`;
+      $("drive-pend-p").textContent = "Se están importando y aparecerán en «Por aprobar» en unos minutos.";
+    }
+  }
 }
 
 function pintarFiltros() {
@@ -100,14 +119,18 @@ function pintarFiltros() {
     const b = $("filtros").querySelector(`[data-f="${k}"]`), n = st.prendas.filter(fn).length;
     b.setAttribute("aria-pressed", String(st.filtro === k));
     b.querySelector("span").textContent = n;
-    b.hidden = k === "descartadas" && !n && st.filtro !== k;
+    b.hidden = PUBLICAR_PAGE ? k !== "aprobar" : (k === "descartadas" && !n && st.filtro !== k);
   }
 }
 
 /* De dónde sale el sugerido: si es de Marketplace, con los anuncios que se compararon. */
 function porQue(sug, id, clase = "") {
   if (!sug.razon) return "";
-  const ref = (m, extra = "") => `<li><a href="${esc(m.url)}" target="_blank" rel="noopener"><b class="ref-p">${soles(m.precio)}</b><span class="ref-t">${extra}${esc(m.titulo)}</span><span class="sr"> (se abre en otra pestaña)</span></a></li>`;
+  const ref = (m, extra = "") => {
+    const captura = m.captura ? `<a class="ref-captura" href="${esc(m.captura)}" target="_blank" rel="noopener" aria-label="Ver captura del anuncio"><i class="ph ph-image" aria-hidden="true"></i>Captura</a>` : "";
+    const motivo = m.comparabilidad ? `<small class="ref-motivo">${esc(m.comparabilidad)}</small>` : "";
+    return `<li><div class="ref-line"><a class="ref-anuncio" href="${esc(m.url)}" target="_blank" rel="noopener"><b class="ref-p">${soles(m.precio)}</b><span class="ref-t">${extra}${esc(m.titulo)}</span><span class="sr"> (se abre en otra pestaña)</span></a>${captura}</div>${motivo}</li>`;
+  };
   const t = sug.tienda || {};
   const refs = (sug.muestras || []).map(m => ref(m, "Marketplace · ")).join("")
     + (t.muestras || []).map(m => ref(m, `Nueva en ${esc(t.tienda || "tienda")} · `)).join("");
@@ -131,32 +154,143 @@ function confianzaHtml(sug) {
   return `<span class="conf c${n}" title="${esc(sug.confianza_razon || "")}"><span class="conf-p" aria-hidden="true">${puntos}</span>Confianza ${n}/5 · ${CONF_TXT[n]}<span class="sr">. ${esc(sug.confianza_razon || "")}</span></span>`;
 }
 
+function fuentesPrecio(p) {
+  const id = esc(p.id), r = p.revision_precio || {}, enlaces = r.enlaces || [], debate = r.debate || {};
+  const capturasGuardadas = enlaces.filter(e => e.captura).length;
+  const montos = enlaces.map(e => Number(e.precio));
+  const opiniones = debate.opiniones || [];
+  const ver = e => {
+    const n = Number(e.id);
+    const motivo = e.motivo === "Comparable por tipo de prenda y marca"
+      ? "Referencia por tipo de prenda. Marca, talla y modelo sin confirmar."
+      : e.motivo;
+    return `<li><div class="ref-line"><a class="ref-anuncio" id="fuente-${id}-${n}" href="${esc(e.url)}" target="_blank" rel="noopener"><b class="ref-p">${soles(e.precio)}</b><span><small>Anuncio ${n} · ${esc(e.fuente)} <span aria-hidden="true">↗</span><span class="sr">, se abre en otra pestaña</span></small>${esc(e.titulo || "Ver anuncio")}</span></a>${e.captura ? `<a class="ref-captura" href="${esc(e.captura)}" target="_blank" rel="noopener">Ver captura<span class="sr"> del anuncio ${n}, se abre en otra pestaña</span></a>` : ""}</div><small class="ref-motivo">${esc(motivo)}</small></li>`;
+  };
+  const lista = items => `<ul class="refs">${items.map(ver).join("")}</ul>`;
+  const argumentos = opiniones.map(o => `<li><div class="debate-voto"><b>${esc(o.ia)}</b><strong>${soles(o.precio)}</strong></div><p>${esc(o.argumento)}</p><div class="debate-citas">${(o.fuentes || []).map(n => `<a href="#fuente-${id}-${Number(n)}" data-rev-fuente="fuente-${id}-${Number(n)}">Anuncio ${Number(n)}</a>`).join("")}</div></li>`).join("");
+  const errores = (debate.errores || []).map(e => `<p class="hint">${esc(e)}</p>`).join("");
+  const buscando = st.publicador?.actual === p.id || st.publicador?.modo === "debate";
+  return `<section class="ap-desc evidencia-precio" aria-labelledby="fuentes-t-${id}">
+      <div class="evidencia-cab"><h3 id="fuentes-t-${id}">Fuentes del precio</h3>${r.fecha ? `<time class="hint" datetime="${esc(r.fecha)}">Consulta del ${esc(new Date(r.fecha).toLocaleDateString("es-PE"))}</time>` : ""}</div>
+      ${enlaces.length ? `<div class="evidencia-resumen"><b>Modelo exacto sin verificar</b><span>${enlaces.length} anuncios de prendas similares · ${soles(Math.min(...montos))} a ${soles(Math.max(...montos))}</span><small>${capturasGuardadas ? `${capturasGuardadas} de ${enlaces.length} anuncios con captura` : "Sin capturas guardadas. Abre los anuncios para revisar cada referencia."}</small></div>
+      <details data-det="fuentes-${id}"><summary>Ver los ${enlaces.length} anuncios</summary>${lista(enlaces)}</details>` : ""}
+      ${r.estimado ? `<div class="aviso aviso-warn"><i class="ph ph-warning" aria-hidden="true"></i><div><strong>Precio estimado, sin anuncios suficientes</strong><p>Revisa la foto y el precio antes de aprobar. Hacen falta dos celulares.</p></div></div>`
+        : r.firma ? "" : `<p class="hint">Faltan comparables vigentes. La aprobación se habilita cuando haya fuentes suficientes.</p>`}
+      ${argumentos || errores ? `<div class="debate-resumen">
+        <div class="evidencia-cab"><b>Revisión con IA</b><small class="hint">${opiniones.length} de 3 respuestas</small></div>
+        <div class="debate-votos">${opiniones.map(o => `<span>${esc(o.ia)} <b>${soles(o.precio)}</b></span>`).join("")}</div>
+        <p>${debate.recomendado ? `<b>${soles(debate.recomendado)}</b> de referencia antes del descuento` : "Sin acuerdo. Se mantiene el cálculo de mercado."}</p>
+        <details class="debate-argumentos" data-det="debate-${id}"><summary>Leer argumentos y citas</summary><ul>${argumentos}</ul>${errores}</details>
+      </div>` : ""}
+      <div class="ops"><button type="button" class="btn btn-sm" data-buscar-precio="${id}"${!r.busqueda || buscando ? " disabled" : ""}>${enlaces.length ? "Actualizar comparables" : "Buscar comparables"}</button>
+      ${tieneFuentes(p) ? `<button type="button" class="btn btn-sm" data-debate-precio="${id}"${buscando ? " disabled" : ""}>${buscando ? "Debate en curso…" : opiniones.length ? "Repetir debate" : "Debatir con 3 IA"}</button>` : ""}
+      ${r.busqueda ? `<a class="btn btn-sm btn-ghost" href="${esc(r.busqueda)}" target="_blank" rel="noopener">Abrir búsqueda <span aria-hidden="true">↗</span><span class="sr"> en Marketplace, en otra pestaña</span></a>` : ""}</div>
+    </section>`;
+}
+
+const CAMPOS_SPEECH = [["gancho", "Cómo empezar", 220], ["beneficio", "Por qué conviene", 220], ["pregunta", "Pregunta final", 120]];
+const admiteSpeech = p => p.speech && (POR_APROBAR(p) || p.estado === "en_cola" || p.estado === "publicado");
+
+function vistaSpeech(speech, precio) {
+  const monto = Number(precio);
+  return [speech.gancho, speech.beneficio, Number.isInteger(monto) && monto > 0 ? `Te queda en ${soles(monto)}.` : "", speech.pregunta]
+    .map(texto => String(texto || "").trim().replace(/\s+/g, " ")).filter(Boolean).join(" ");
+}
+
+function editorSpeech(p, precio, aprobar) {
+  if (!admiteSpeech(p)) return "";
+  const id = esc(p.id), b = st.borradores[p.id] || {}, speech = b.speech || p.speech;
+  return `<details class="ap-desc vd-editor" data-speech-editor="${id}">
+    <summary><i class="ph ph-chat-text" aria-hidden="true"></i>Speech de venta</summary>
+    <div class="vd-editor-campos">
+      ${CAMPOS_SPEECH.map(([campo, rotulo, limite]) => `<label class="vd-editor-campo"><span class="label">${rotulo}</span>
+        <textarea class="textarea" rows="2" maxlength="${limite}" data-speech-campo="${campo}">${esc(speech[campo])}</textarea></label>`).join("")}
+      <p class="hint">El precio se agrega solo</p>
+      <p class="vd-editor-previa"><strong>Vista previa</strong><span data-speech-previa>${esc(vistaSpeech(speech, precio))}</span></p>
+      <button type="button" class="btn btn-sm" data-speech-accion="${aprobar ? "ia" : "guardar"}"${b.speechOcupado || (!aprobar && !b.speech) ? " disabled" : ""}>${b.speechOcupado ? (aprobar ? "Proponiendo…" : "Guardando…") : aprobar ? "Proponer con IA" : "Guardar"}</button>
+      <p class="hint" role="status" data-speech-error>${esc(b.speechError)}</p>
+    </div>
+  </details>`;
+}
+
+function actualizarVistaSpeech(li) {
+  const editor = li.querySelector("[data-speech-editor]");
+  if (!editor) return;
+  const speech = Object.fromEntries([...editor.querySelectorAll("[data-speech-campo]")].map(c => [c.dataset.speechCampo, c.value]));
+  const precio = li.querySelector('[data-ap="precio"], [data-precio]')?.value ?? st.prendas.find(p => p.id === li.dataset.id)?.ficha.precio;
+  editor.querySelector("[data-speech-previa]").textContent = vistaSpeech(speech, precio);
+  return speech;
+}
+
+async function editarSpeech(id, accion) {
+  const b = st.borradores[id] ||= {};
+  if (b.speechOcupado) return;
+  const speech = b.speech;
+  b.speechOcupado = true;
+  b.speechError = "";
+  pintar();
+  try {
+    const ruta = `/api/inventario/${encodeURIComponent(id)}`;
+    if (accion === "ia") {
+      const j = await api(ruta + "/speech-ia", {});
+      if (b.speech === speech) b.speech = j.speech;
+    } else {
+      const j = await api(ruta, { accion: "speech", speech });
+      st.prendas = st.prendas.map(p => p.id === id ? { ...p, speech: j.prenda.speech } : p);
+      if (b.speech === speech) delete b.speech;
+    }
+  } catch (err) { b.speechError = err.message; }
+  finally {
+    b.speechOcupado = false;
+    pintar();
+  }
+}
+
 function filaAprobar(p) {
   const f = p.ficha, sug = p.sugerido || {}, id = esc(p.id), b = st.borradores[p.id] || {};
+  const aprobadas = Number(p.aprobaciones) || 0, requeridas = Number(p.aprobaciones_requeridas) || 2;
+  const pasoAprobacion = aprobadas >= requeridas
+    ? "Lista para publicar"
+    : aprobadas ? "Falta otro celular distinto" : "Primera aprobación";
+  const textoBoton = aprobadas ? "Aprobar desde otro celular" : "Aprobar desde este celular";
   const titulo = b.titulo ?? (/^prenda\b/i.test(f.titulo) ? "" : f.titulo);
   // La ficha ya trae el precio propuesto (precios.sincronizar): es el mismo que ves en «Cargar prenda».
   const precio = b.precio ?? (Number(f.precio) || "");
   const desc = b.descripcion ?? f.descripcion ?? "";
-  const foto = p.fotos[0] ? `<a class="foto-grande" href="${esc(p.fotos[0])}" target="_blank" rel="noopener" aria-label="Ver la foto en grande (se abre en otra pestaña)"><img src="${esc(p.fotos[0])}" alt="" loading="lazy"></a>` : `<span class="foto-grande"></span>`;
+  const fotos = p.fotos || [];
+  const variasFotos = fotos.length > 1;
+  const foto = fotos.length ? `<div class="foto-galeria">
+    <div class="foto-barra">${variasFotos ? `<b class="foto-contador" aria-live="polite">Foto 1 de ${fotos.length}</b><span class="hint">Toca una foto para verla grande</span>` : `<span class="hint">Imagen final · toca para ampliar</span>`}</div>
+    <a class="foto-grande" data-foto-main href="${esc(fotos[0])}" target="_blank" rel="noopener" title="Abrir foto grande"><img src="${esc(fotos[0])}" alt="${esc(p.codigo_prenda || "Prenda")} · foto 1" loading="lazy"></a>
+    ${variasFotos ? `<div class="fotos-todas" aria-label="Todas las fotos de la prenda">${fotos.map((src, i) => `<button type="button" class="foto-thumb" data-foto-src="${esc(src)}" data-foto-index="${i}" aria-current="${i === 0 ? "true" : "false"}" aria-label="Mostrar foto ${i + 1} de ${fotos.length}"><img src="${esc(src)}" alt="${esc(p.codigo_prenda || "Prenda")} · foto ${i + 1}" loading="lazy"></button>`).join("")}</div>` : ""}
+  </div>` : `<span class="foto-galeria"><span class="foto-grande"></span></span>`;
   const distinto = sug.precio && Number(sug.precio) !== Number(precio);
   const ref = Number(sug.referencia) || 0, dcto = Number(sug.descuento ?? 0);
-  const confiable = ref ? `<div class="ap-confiable"><span>Precio confiable <b>${soles(ref)}</b></span>
-      <span class="hint">${esc(etiquetaSug(sug))} · ${rangoSug(sug)}</span>${confianzaHtml(sug)}</div>` : "";
+  const estimado = sug.fuente !== "mercado" && sug.fuente !== "tienda";
+  const confiable = ref ? `<div class="ap-confiable"><span>${estimado ? "Precio estimado" : "Precio recomendado"} <b>${soles(ref)}</b></span>
+      <span class="hint">${estimado ? "Sin anuncios comparados" : `${esc(etiquetaSug(sug))} · ${rangoSug(sug)}`}</span>${confianzaHtml(sug)}</div>` : "";
   // Bajar mucho el precio con un toque: el botón dice «Bajar a» y cuánto menos es que el tuyo.
   const menos = Number(precio) - Number(sug.precio), bajaFuerte = Number(precio) > 0 && menos > Number(precio) * 0.25;
   const usar = distinto ? `<button type="button" class="btn btn-ghost btn-xs" data-ap-usar="${id}" data-valor="${Number(sug.precio)}">${bajaFuerte ? "Bajar a" : "Usar"} ${soles(sug.precio)}</button>` : "";
   const dif = distinto && Number(precio) > 0 ? ` <small class="dif">(${soles(Math.abs(menos))} ${menos > 0 ? "menos" : "más"} que el tuyo)</small>` : "";
   const sugTxt = sug.precio ? (distinto ? `<span>Con ${dcto} % de descuento serían <b>${soles(sug.precio)}</b>${dif}</span>${usar}`
     : `<span class="ok-txt"><i class="ph ph-check" aria-hidden="true"></i>${soles(ref)} − ${dcto} %</span>`) : "";
-  const pos = st.prendas.filter(POR_APROBAR).findIndex(x => x.id === p.id) + 1, total = st.prendas.filter(POR_APROBAR).length;
+  const visibles = st.aprobacionesVisibles || [];
+  const pos = visibles.findIndex(x => x.id === p.id) + 1, total = visibles.length;
   const problema = p.estado === "error" && p.detalle ? `<div class="det">${esc(p.detalle)}</div>` : "";
   return `<li data-id="${id}" tabindex="-1" class="aprobar">
     ${foto}
     <div class="ap-campos">
-      <div class="m"><span class="estado e-${esc(p.estado)}"><i class="ph-fill ph-${ESTADO_ICONO[p.estado]}" aria-hidden="true"></i>${esc(ESTADO_TXT[p.estado])}</span>
+      <div class="m">${p.codigo_prenda ? `<b>${esc(p.codigo_prenda)}</b>` : ""}<span class="estado e-${esc(p.estado)}"><i class="ph-fill ph-${ESTADO_ICONO[p.estado]}" aria-hidden="true"></i>${esc(ESTADO_TXT[p.estado])}</span>
         ${p.origen === "drive" ? `<span class="chip"><i class="ph ph-google-drive-logo" aria-hidden="true"></i>Foto ${esc(p.clave_drive.replace("prenda_", ""))} de Drive</span>` : ""}
         ${total > 1 ? `<span class="cuenta">${pos} de ${total}</span>` : ""}</div>
       ${problema}
+      ${fuentesPrecio(p)}
+      <div class="ops ap-ops-principal">
+        <button type="button" class="btn btn-primary" data-aprobar="${id}"${p.revision_precio?.firma ? "" : " disabled"}><i class="ph ph-check" aria-hidden="true"></i>${p.revision_precio?.firma ? textoBoton : "Pendiente de fuentes"}</button>
+        <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
+      </div>
+      <div class="aprobacion-paso" role="status"><i class="ph ph-shield-check" aria-hidden="true"></i><b>${aprobadas}/${requeridas} aprobaciones</b> · ${pasoAprobacion}<small>La segunda debe hacerse desde otro celular.</small></div>
       <div class="field">
         <label class="label" for="ap-t-${id}">Título <small>lo primero que ve el comprador</small></label>
         <input class="input" id="ap-t-${id}" maxlength="100" data-ap="titulo" data-id="${id}" value="${esc(titulo)}" placeholder="ej. Vestido Zara verde neón · talla S"${p.texto_foto ? ` aria-describedby="ap-h-${id}"` : ""}>
@@ -172,19 +306,16 @@ function filaAprobar(p) {
             <div class="input-pre"><span aria-hidden="true">S/</span><input class="input" id="ap-p-${id}" type="number" min="1" max="99999" step="1" inputmode="numeric" data-ap="precio" data-id="${id}" value="${esc(precio)}"></div></div>
           <div class="sug">${sugTxt}</div>
         </div>
-        ${ref ? `<p class="hint" id="ap-ch-${id}">Precio final = precio confiable − descuento. Cambia el descuento y se recalcula.</p>` : ""}
+        ${ref ? `<p class="hint" id="ap-ch-${id}">Precio final = referencia − descuento. Cambia el descuento y se recalcula.</p>` : ""}
         <p class="aviso-precio" id="ap-w-${id}" role="alert" hidden></p>
-        ${porQue(sug, id, "sug")}
+        ${sug.razon ? `<p class="hint">${esc(sug.razon)}</p>` : ""}
       </div>
       <details class="ap-desc" data-desc="${id}">
         <summary><i class="ph ph-text-align-left" aria-hidden="true"></i>Descripción <small>(se publica así · toca para revisar)</small></summary>
         <label class="sr" for="ap-d-${id}">Descripción</label>
         <textarea class="textarea" id="ap-d-${id}" rows="8" maxlength="5000" data-ap="descripcion" data-id="${id}">${esc(desc)}</textarea>
       </details>
-      <div class="ops">
-        <button type="button" class="btn btn-primary" data-aprobar="${id}"><i class="ph ph-check" aria-hidden="true"></i>Aprobar</button>
-        <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
-      </div>
+      ${editorSpeech(p, precio, true)}
     </div>
   </li>`;
 }
@@ -192,7 +323,7 @@ function filaAprobar(p) {
 function fila(p) {
   if (POR_APROBAR(p)) return filaAprobar(p);
   const f = p.ficha, sug = p.sugerido || {}, id = esc(p.id);
-  const foto = p.fotos[0] ? `<img class="mini" src="${esc(p.fotos[0])}" alt="" loading="lazy">` : `<span class="mini"></span>`;
+  const foto = p.fotos.length ? `<div class="mini-fotos">${p.fotos.map((src, i) => `<img class="mini" src="${esc(src)}" alt="${esc(p.codigo_prenda || "Prenda")} · foto ${i + 1}" loading="lazy">`).join("")}</div>` : `<span class="mini"></span>`;
   const origen = p.origen === "drive" ? `<span class="chip"><i class="ph ph-google-drive-logo" aria-hidden="true"></i>Foto ${esc(p.clave_drive.replace("prenda_", ""))} de Drive</span>` : "";
   const link = p.url && p.url.includes("/item/") ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">Ver en Marketplace<i class="ph ph-arrow-square-out" aria-hidden="true"></i><span class="sr">(se abre en otra pestaña)</span></a>` : "";
   let txt = ESTADO_TXT[p.estado] || p.estado_texto;
@@ -231,10 +362,11 @@ function fila(p) {
   return `<li data-id="${id}" tabindex="-1" class="${vendida ? "es-vendida" : ""}">
     ${foto}
     <div class="info">
-      <div class="t">${esc(f.titulo)}</div>
+      <div class="t">${esc(p.codigo_prenda ? p.codigo_prenda + " · " : "")}${esc(f.titulo)}</div>
       <div class="m">${badge}${origen}${link}</div>
       ${avisos.join("")}
       ${ops ? `<div class="ops">${ops}</div>` : ""}
+      ${editorSpeech(p, st.valores[p.id] ?? f.precio, false)}
     </div>
     <div class="col-precio">${precio}</div>
   </li>`;
@@ -247,38 +379,86 @@ function memoriaFoco() {
   let sel = null;
   if (li && $("lista").contains(a)) {
     const k = attrs.find(x => a.dataset?.[x] !== undefined);
-    if (a.dataset?.ap) sel = `[data-ap="${a.dataset.ap}"][data-id="${li.dataset.id}"]`;
+    if (a.dataset?.fotoIndex !== undefined) sel = `li[data-id="${li.dataset.id}"] [data-foto-index="${a.dataset.fotoIndex}"]`;
+    else if (a.dataset?.ap) sel = `[data-ap="${a.dataset.ap}"][data-id="${li.dataset.id}"]`;
     else if (k === "acc") sel = `[data-acc="${a.dataset.acc}"][data-id="${li.dataset.id}"]`;
     else if (k === "apUsar") sel = `[data-ap-usar="${li.dataset.id}"]`;
     else if (k) sel = `[data-${k}="${a.dataset[k]}"]`;
+    else if (a.closest("[data-speech-editor]")) {
+      const control = a.dataset.speechCampo ? `[data-speech-campo="${a.dataset.speechCampo}"]` : a.dataset.speechAccion ? "[data-speech-accion]" : "summary";
+      sel = `[data-speech-editor="${li.dataset.id}"] ${control}`;
+    }
     else if (a.tagName === "SUMMARY") sel = a.closest("details[data-desc]") ? `[data-desc="${li.dataset.id}"] summary` : `[data-det="${li.dataset.id}"] summary`;
     else if (a.tagName === "A") sel = `li[data-id="${li.dataset.id}"] .m a`;
     else sel = `li[data-id="${li.dataset.id}"]`;
   }
   const abiertos = [...document.querySelectorAll("details[data-det][open]")].map(d => d.dataset.det);
   const descs = [...document.querySelectorAll("details[data-desc][open]")].map(d => d.dataset.desc);
-  return { sel, li: li?.dataset.id, abiertos, descs };
+  const speeches = [...document.querySelectorAll("details[data-speech-editor][open]")].map(d => d.dataset.speechEditor);
+  return { sel, li: li?.dataset.id, abiertos, descs, speeches };
 }
 function restaurarFoco(m) {
   for (const id of m.abiertos) { const d = document.querySelector(`details[data-det="${id}"]`); if (d) d.open = true; }
   for (const id of m.descs) { const d = document.querySelector(`details[data-desc="${id}"]`); if (d) d.open = true; }
+  for (const id of m.speeches) { const d = document.querySelector(`details[data-speech-editor="${id}"]`); if (d) d.open = true; }
   if (!m.sel) return;
   const el = document.querySelector(m.sel) || (m.li && document.querySelector(`li[data-id="${m.li}"]`));
   el?.focus({ preventScroll: true });
 }
 
+const tieneFuentes = p => Boolean(p.revision_precio?.firma && !p.revision_precio.estimado);
+const claseRevision = p => p.revision_precio?.estimado ? "estimadas" : tieneFuentes(p) ? "con" : "sin";
+
+function pintarRevision() {
+  if (!PUBLICAR_PAGE) return;
+  const grupo = $("revision-filtros");
+  const pendientes = st.prendas.filter(POR_APROBAR);
+  const con = pendientes.filter(tieneFuentes).length;
+  const estimadas = pendientes.filter(p => claseRevision(p) === "estimadas").length;
+  const sin = pendientes.length - con - estimadas;
+  const admiteEstimadas = pendientes.some(p => Object.hasOwn(p.revision_precio || {}, "estimado"));
+  const texto = `${con} con fuentes${admiteEstimadas ? ` · ${estimadas} estimadas` : ""} · ${sin} pendientes de fuentes`;
+  const resumenPrecio = $("revision-resumen");
+  if (resumenPrecio.textContent !== texto) resumenPrecio.textContent = texto;
+  grupo.hidden = false;
+  if (!grupo.querySelector('[data-revision="estimadas"]')) {
+    const sinFuentes = grupo.querySelector('[data-revision="sin"]');
+    const boton = sinFuentes.cloneNode();
+    boton.dataset.revision = "estimadas";
+    sinFuentes.before(boton);
+  }
+  const botones = {con: [`Con fuentes (${con})`, con], estimadas: [`Estimadas (${estimadas})`, estimadas], sin: [`Pendientes de fuentes (${sin})`, sin], todas: [`Todas (${pendientes.length})`, pendientes.length]};
+  for (const b of grupo.querySelectorAll("[data-revision]")) {
+    const [rotulo, cantidad] = botones[b.dataset.revision];
+    const activo = st.filtro === "aprobar" && st.revision === b.dataset.revision;
+    b.hidden = b.dataset.revision === "estimadas" && !admiteEstimadas;
+    if (b.textContent !== rotulo) b.textContent = rotulo;
+    b.disabled = !cantidad && !activo;
+    b.setAttribute("aria-pressed", String(activo));
+    b.classList.toggle("btn-primary", activo);
+  }
+}
+
 function pintar() {
   resumen(); pintarFiltros();
+  pintarRevision();
   if (st.error) return;
   const fn = FILTROS.find(x => x[0] === st.filtro)[2];
   const q = st.q.trim().toLowerCase();
-  const lista = st.prendas.filter(fn).filter(p => !q || p.ficha.titulo.toLowerCase().includes(q) || p.clave_drive.includes(q));
+  const lista = st.prendas.filter(fn).filter(p => !PUBLICAR_PAGE || st.filtro !== "aprobar" || st.revision === "todas"
+    || claseRevision(p) === st.revision).filter(p => !q || [p.ficha.titulo, p.clave_drive, p.codigo_prenda]
+    .some(valor => String(valor || "").toLowerCase().includes(q)));
+  st.aprobacionesVisibles = lista.filter(POR_APROBAR);
   const m = memoriaFoco();
   if (!lista.length) {
     const msg = q ? ["magnifying-glass", "No hay prendas con ese nombre", "Prueba con otra palabra."]
+      : PUBLICAR_PAGE && st.filtro === "aprobar" && st.revision === "con" && st.prendas.some(POR_APROBAR)
+        ? ["magnifying-glass", "Todavía no hay fichas con fuentes vigentes", "Revisa las fichas pendientes o busca más comparables."]
+      : PUBLICAR_PAGE && st.filtro === "aprobar" && st.revision !== "todas" && st.prendas.some(POR_APROBAR)
+        ? ["check-circle", "No hay fichas en este filtro", "Abre Todas para revisar las demás fichas."]
       : st.filtro === "vendidas" ? ["hand-coins", "Aún no hay vendidas", "Cuando vendas una, márcala con «Vendida» y se quita de Marketplace."]
-      : st.filtro === "aprobar" ? ["check-circle", st.prendas.some(EN_TURNO) ? "Listo, revisaste todas" : "Nada por aprobar",
-          st.prendas.some(EN_TURNO) ? "Las aprobadas suben solas a Marketplace. Míralas en «Por subir»." : "Cuando subas fotos nuevas a Drive (Prenda_número_precio) aparecen aquí para que las revises."]
+      : st.filtro === "aprobar" ? ["check-circle", PUBLICAR_PAGE ? "Todo confirmado" : (st.prendas.some(EN_TURNO) ? "Listo, revisaste todas" : "Nada por aprobar"),
+          PUBLICAR_PAGE ? "No hay borradores esperando confirmación." : (st.prendas.some(EN_TURNO) ? "Las aprobadas suben solas a Marketplace. Míralas en «Por subir»." : "Cuando subas fotos nuevas a Drive (Prenda_número_precio) aparecen aquí para que las revises.")]
       : ["package", "No hay prendas aquí", "Sube fotos a tu carpeta de Drive con el nombre Prenda_número_precio (ej. Prenda_12_90)."];
     $("lista").innerHTML = `<li class="vacio"><i class="ph ph-${msg[0]}" aria-hidden="true"></i><b>${msg[1]}</b><span>${msg[2]}</span></li>`;
     return;
@@ -297,22 +477,38 @@ async function cargar(manual = false) {
     st.publicador = j.publicador;
     const e = $("estado-pub"); e.classList.toggle("activo", !!j.publicador);
     const apagada = !j.publicador && window.PC_APAGADA; if (apagada) e.classList.add("activo");
-    $("estado-txt").textContent = apagada ? "PC apagada" : !j.publicador ? "En espera" : j.publicador.modo === "precios" ? "Buscando precios…" : "Publicando ahora…";
+    $("estado-txt").textContent = apagada ? "PC apagada" : !j.publicador ? "En espera" : j.publicador.modo === "precios" ? "Buscando precios…" : j.publicador.modo === "debate" ? `Debatiendo precios (${j.publicador.hechas || 0}/${j.publicador.total || 0})` : "Publicando ahora…";
     st.descuento = j.descuento ?? 10; st.sinMercado = j.sin_mercado || 0;
+    st.drivePend = j.drive_pendientes || [];
     if (st.publicador?.modo === "precios") st.vioPrecios = true;
     if (st.vioPrecios && !st.publicador) { st.vioPrecios = false; st.pidioPrecios = 0; avisarPrecios(j.prendas); }
     if (st.pidioPrecios && Date.now() - st.pidioPrecios > 60000) st.pidioPrecios = 0;  // nunca arrancó
-    pintarMercado();
     const firma = JSON.stringify(j.prendas) + !!j.publicador;
     const volvio = st.error; st.error = false;
+    st.prendas = j.prendas;
+    pintarMercado();
     if (firma === st.firma && !volvio && !manual) return; // nada cambió: no se repinta
-    st.firma = firma; st.prendas = j.prendas;
-    for (const id of Object.keys(st.borradores)) if (!st.prendas.some(x => x.id === id && POR_APROBAR(x))) delete st.borradores[id];
+    st.firma = firma;
+    for (const id of Object.keys(st.borradores)) if (!st.prendas.some(x => x.id === id && (POR_APROBAR(x) || admiteSpeech(x)))) delete st.borradores[id];
     if (!st.filtroElegido) {
       st.filtroElegido = true;
-      st.filtro = st.prendas.some(POR_APROBAR) ? "aprobar" : st.prendas.some(EN_TURNO) ? "turno" : "publicado";
+      const fichaEnlazada = new URLSearchParams(location.search).has("foco");
+      st.revision = PUBLICAR_PAGE && !fichaEnlazada
+        ? (["con", "estimadas", "sin"].find(k => st.prendas.some(p => POR_APROBAR(p) && claseRevision(p) === k)) || "todas") : "todas";
+       st.filtro = PUBLICAR_PAGE ? "aprobar" : (st.prendas.some(POR_APROBAR) ? "aprobar" : st.prendas.some(EN_TURNO) ? "turno" : "publicado");
     }
     pintar();
+    const foco = new URLSearchParams(location.search).get("foco");
+    if (foco && !st.focoInicialResuelto) {
+      const li = [...document.querySelectorAll("li[data-id]")].find(x => x.dataset.id === foco);
+      if (li) {
+        st.focoInicialResuelto = true;
+        li.classList.add("foco-nuevo");
+        if (li.tabIndex === -1) li.focus({ preventScroll: true });
+        li.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+        setTimeout(() => li.classList.remove("foco-nuevo"), 3200);
+      }
+    }
   } catch (e) {
     if (!st.error) {
       st.error = true;
@@ -352,6 +548,14 @@ $("lista").addEventListener("input", e => {
   if (e.target.dataset.precio) marcarCambio(e.target);
   const ap = e.target.dataset.ap;
   if (ap) { const id = e.target.dataset.id; (st.borradores[id] ||= {})[ap] = e.target.value; }
+  if (ap === "precio" || e.target.dataset.precio) actualizarVistaSpeech(e.target.closest("li"));
+  if (e.target.dataset.speechCampo) {
+    const li = e.target.closest("li");
+    const b = st.borradores[li.dataset.id] ||= {};
+    b.speech = actualizarVistaSpeech(li);
+    const guardar = li.querySelector('[data-speech-accion="guardar"]');
+    if (guardar && !b.speechOcupado) guardar.disabled = false;
+  }
 });
 // Descuento de la prenda: al confirmarlo (salir del campo o Enter) se recalcula el precio final y se guarda.
 async function guardarDescuento(inp) {
@@ -377,17 +581,54 @@ $("lista").addEventListener("keydown", e => {
 
 /* ---------- acciones ---------- */
 $("lista").addEventListener("click", async e => {
+  const cita = e.target.closest("[data-rev-fuente]");
+  if (cita) {
+    const enlace = $(cita.dataset.revFuente);
+    if (enlace) {
+      e.preventDefault();
+      const grupo = enlace.closest("details");
+      if (grupo) grupo.open = true;
+      enlace.focus({preventScroll: true});
+      enlace.scrollIntoView({block: "center", behavior: "instant"});
+    }
+    return;
+  }
+  const buscar = e.target.closest("button[data-buscar-precio], button[data-debate-precio]");
+  if (buscar) {
+    const id = buscar.dataset.buscarPrecio || buscar.dataset.debatePrecio;
+    return pedirRevision(buscar, id, !!buscar.dataset.debatePrecio);
+  }
+  const mini = e.target.closest("button[data-foto-src]");
+  if (mini) {
+    const galeria = mini.closest(".foto-galeria");
+    const principal = galeria?.querySelector("[data-foto-main]");
+    const imagen = principal?.querySelector("img");
+    if (!galeria || !principal || !imagen) return;
+    const src = mini.dataset.fotoSrc;
+    imagen.src = src;
+    principal.href = src;
+    imagen.alt = mini.querySelector("img")?.alt || imagen.alt;
+    const numero = Number(mini.dataset.fotoIndex) + 1;
+    const contador = galeria.querySelector(".foto-contador");
+    if (contador) contador.textContent = `Foto ${numero} de ${galeria.querySelectorAll("button[data-foto-src]").length}`;
+    galeria.querySelectorAll("button[data-foto-src]").forEach(x => x.setAttribute("aria-current", x === mini ? "true" : "false"));
+    mini.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    return;
+  }
   const b = e.target.closest("button"); if (!b || b.id === "reintentar") return;
+  if (b.dataset.speechAccion) return editarSpeech(b.closest("li").dataset.id, b.dataset.speechAccion);
   if (b.dataset.guardar) return guardarPrecio(b.dataset.guardar, document.querySelector(`[data-precio="${b.dataset.guardar}"]`).value, b);
   if (b.dataset.usar) {  // solo copia el sugerido al campo: guardar sigue siendo decisión tuya
     const inp = document.querySelector(`[data-precio="${b.dataset.usar}"]`);
     inp.value = b.dataset.valor; marcarCambio(inp); inp.focus(); inp.select();
+    actualizarVistaSpeech(inp.closest("li"));
     return;
   }
   if (b.dataset.vendida) return confirmarVendida(b.dataset.vendida);
   if (b.dataset.apUsar) {
     const inp = document.querySelector(`[data-ap="precio"][data-id="${b.dataset.apUsar}"]`);
     inp.value = b.dataset.valor; (st.borradores[b.dataset.apUsar] ||= {}).precio = inp.value; inp.focus(); inp.select();
+    actualizarVistaSpeech(inp.closest("li"));
     return;
   }
   if (b.dataset.aprobar) return aprobar(b.dataset.aprobar, b);
@@ -419,6 +660,10 @@ function enfocarTarjeta(id) {
 }
 
 async function aprobar(id, btn) {
+  const dispositivo = dispositivoId();
+  if (!dispositivo) { toast("Habilita el almacenamiento de este navegador para registrar la aprobación.", "warning"); return; }
+  const firma = st.prendas.find(x => x.id === id)?.revision_precio?.firma;
+  if (!firma) { toast("Busca comparables vigentes antes de aprobar.", "warning"); return; }
   const val = k => document.querySelector(`[data-ap="${k}"][data-id="${id}"]`)?.value ?? "";
   const titulo = val("titulo").trim(), precio = val("precio").trim();
   if (!titulo) { toast("Escribe el título: qué prenda es, marca y talla.", "warning"); document.querySelector(`[data-ap="titulo"][data-id="${id}"]`).focus(); return; }
@@ -433,10 +678,13 @@ async function aprobar(id, btn) {
   const siguiente = btn.closest("li")?.nextElementSibling?.dataset.id;
   ocupado(btn, true);
   try {
-    await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion") });
+    const speech = st.borradores[id]?.speech;
+    const { prenda } = await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion"), dispositivo_id: dispositivo, fuentes: firma,
+      ...(speech ? { speech } : {}) });
     delete st.borradores[id];
     const hora = new Date().getHours(), fuera = hora < 8 || hora >= 21;
-    toast(`Aprobada a ${soles(precio)}. ` + (fuera ? "Sube sola a Marketplace mañana desde las 8:00 a. m."
+    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Continúa desde otro celular.`
+      : `Aprobada a ${soles(precio)}. ` + (fuera ? "Sube sola a Marketplace mañana desde las 8:00 a. m."
       : window.PC_APAGADA ? "Subirá a Marketplace cuando tu PC esté prendida." : "Sube sola a Marketplace en unos minutos."), "check-circle",
       { texto: "Deshacer", fn: () => accion(id, "desaprobar").catch(err => toast(err.message, "warning")) });
     await cargar(true);
@@ -467,6 +715,8 @@ function confirmarVendida(id) {
 }
 
 function pintarMercado() {
+  $("debates-precio").hidden = !st.prendas.some(p => POR_APROBAR(p) && tieneFuentes(p));
+  $("debates-precio").disabled = !!st.publicador;
   const b = $("mercado"), n = st.sinMercado, buscando = st.publicador?.modo === "precios";
   b.hidden = !n && !buscando && !st.pidioPrecios;
   b.disabled = !!st.publicador || !!st.pidioPrecios;  // un solo Chrome a la vez: no se reactiva hasta que termine
@@ -488,6 +738,17 @@ $("mercado").onclick = async () => {
   finally { b.removeAttribute("aria-busy"); pintarMercado(); setTimeout(() => cargar(true), 1500); }
 };
 
+async function pedirRevision(btn, id, debate) {
+  ocupado(btn, true);
+  try {
+    const ruta = debate ? (id ? `/api/inventario/${id}/debate-precio` : "/api/precios/debates") : "/api/precios-mercado";
+    await api(ruta, id && !debate ? { ids: [id] } : {});
+    toast(debate ? "Debate solicitado. Las opiniones aparecerán junto a las fuentes." : "Búsqueda solicitada. Los enlaces aparecerán en la ficha.");
+  } catch (e) { toast(e.message, "warning"); }
+  finally { ocupado(btn, false); setTimeout(() => cargar(true), 1500); }
+}
+$("debates-precio").onclick = e => pedirRevision(e.currentTarget, null, true);
+
 $("aplicar").onclick = async () => {
   const b = $("aplicar"); ocupado(b, true);
   try { await api("/api/aplicar", {}); toast(REMOTO ? "Listo, tu PC aplicará los cambios cuando esté prendida." : "Empezó. Se abre Chrome: no lo cierres hasta que termine."); }
@@ -495,10 +756,31 @@ $("aplicar").onclick = async () => {
   finally { ocupado(b, false); setTimeout(() => cargar(true), 1500); }
 };
 $("filtros").onclick = e => { const b = e.target.closest("button"); if (b) { st.filtro = b.dataset.f; pintar(); } };
-$("buscar").oninput = e => { st.q = e.target.value; pintar(); };
+$("buscar").oninput = e => {
+  st.q = e.target.value;
+  if (PUBLICAR_PAGE && st.q.trim()) st.revision = "todas";
+  pintar();
+};
+$("revision-filtros").onclick = e => {
+  const b = e.target.closest("button[data-revision]");
+  if (!b) return;
+  st.filtro = "aprobar";
+  st.revision = b.dataset.revision;
+  pintar();
+};
+
+if (PUBLICAR_PAGE) {
+  document.title = "Publicar y confirmar · Auto Marketplace";
+  $("flujo-publicar").hidden = false;
+  $("t-inv").textContent = "Prendas listas para confirmar";
+  $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra las dos aprobaciones antes de publicar.";
+  $("buscar").placeholder = "Buscar para confirmar";
+  document.querySelectorAll(".nav a").forEach(a => a.removeAttribute("aria-current"));
+  document.querySelector('.nav a[href="/publicar"]')?.setAttribute("aria-current", "page");
+}
 
 cargar(true);
 setInterval(() => {
-  const escribiendo = document.activeElement?.matches?.("li.aprobar input, li.aprobar textarea");
+  const escribiendo = document.activeElement?.matches?.("li.aprobar input, li.aprobar textarea, [data-speech-campo]");
   if (!document.hidden && !Object.keys(st.valores).length && !escribiendo && !$("dlg-vendida").open) cargar();
 }, 8000);

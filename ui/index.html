@@ -4,174 +4,134 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Auto Marketplace</title>
+<meta name="theme-color" content="#b4233d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/ui/estilo.css">
-<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<script src="/ui/tema.js?v=20261222vender1"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261222vender1">
+<script defer src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
 <header class="top">
-  <div class="marca">
-    <span class="logo" aria-hidden="true"><i class="ph-bold ph-storefront"></i></span>
-    <div><b>Auto Marketplace</b><small>Escribe la prenda, sube fotos y se publica sola</small></div>
-  </div>
-  <nav class="nav" aria-label="Secciones">
-    <a href="/" aria-current="page"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
-    <a href="/inventario"><i class="ph ph-package" aria-hidden="true"></i><span>Inventario</span></a>
-    <a href="/mensajes"><i class="ph ph-chats-circle" aria-hidden="true"></i><span>Mensajes</span><b class="nav-num" data-nav-num hidden></b></a>
-  </nav>
-  <span class="estado-pub" id="estado-pub" aria-live="polite"><span class="punto"></span><span id="estado-txt">No está publicando</span></span>
-  <button type="button" class="btn btn-ghost btn-icon" id="tema" aria-label="Cambiar tema claro u oscuro"><i class="ph ph-moon"></i></button>
-  <button type="button" class="btn" id="abrir-ajustes" aria-label="Ajustes"><i class="ph ph-gear-six" aria-hidden="true"></i><span class="txt-largo">Ajustes</span></button>
+<div class="marca">
+<span class="logo" aria-hidden="true"><i class="ph-bold ph-storefront"></i></span>
+<div><b>Auto Marketplace</b><small>Sube la imagen final y la IA prepara el borrador</small></div>
+</div>
+<nav class="nav" aria-label="Secciones">
+<a href="/" aria-current="page"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
+<a href="/publicar"><i class="ph ph-shield-check" aria-hidden="true"></i><span>Publicar</span></a>
+<a href="/inventario"><i class="ph ph-package" aria-hidden="true"></i><span>Inventario</span></a>
+<a href="/mensajes"><i class="ph ph-chats-circle" aria-hidden="true"></i><span>Mensajes</span><b class="nav-num" data-nav-num hidden></b></a>
+  <a class="vd-nav" href="/vender"><i class="ph ph-hand-heart" aria-hidden="true"></i><span>Vender</span></a>
+</nav>
+<span class="estado-pub" id="estado-pub" aria-live="polite"><span class="punto"></span><span id="estado-txt">No está publicando</span></span>
+<div class="tema-control" id="tema"><button type="button" aria-label="Cambiar tema" aria-controls="temas-panel" aria-expanded="false"><span aria-hidden="true">☀</span></button><div class="temas-panel" id="temas-panel" role="group" aria-label="Temas" hidden></div></div>
+<button type="button" class="btn" id="abrir-ajustes" aria-label="Ajustes"><i class="ph ph-gear-six" aria-hidden="true"></i><span class="txt-largo">Ajustes</span></button>
 </header>
-
 <main class="page" id="contenido">
-  <div class="aviso aviso-warn" id="aviso-vendedor" hidden>
-    <i class="ph ph-warning" aria-hidden="true"></i>
-    <div><b>Falta tu WhatsApp y tu zona</b><p>Se ponen al final de cada descripción. Llénalos una sola vez en Ajustes.</p></div>
-    <button type="button" class="btn btn-sm" data-ajustes>Completar</button>
-  </div>
-  <div class="aviso aviso-info" id="aviso-facebook" hidden>
-    <i class="ph ph-facebook-logo" aria-hidden="true"></i>
-    <div><b>Conecta tu Facebook (solo la primera vez)</b><p>Se abre una ventana: entra a tu cuenta y ciérrala. Sin esto no se puede publicar.</p></div>
-    <button type="button" class="btn btn-sm" id="conectar-fb">Conectar Facebook</button>
-  </div>
-
-  <div class="grid">
-    <!-- 1. Prenda -->
-    <section class="card" aria-labelledby="t1">
-      <div class="card-head"><span class="num">1</span><div><h2 id="t1">La prenda</h2><p>Fotos y una descripción como la dirías por WhatsApp.</p></div></div>
-      <div class="card-body">
-        <div class="field">
-          <span class="label">Fotos <small id="n-fotos">0 de 10</small></span>
-          <div class="drop" id="drop" tabindex="0" role="button" aria-describedby="drop-ayuda">
-            <i class="ph ph-images" aria-hidden="true"></i>
-            <b>Arrastra las fotos aquí o elige archivos</b>
-            <span id="drop-ayuda">JPG o PNG · hasta 10 · la primera es la portada</span>
-          </div>
-          <input type="file" id="archivos" multiple accept="image/jpeg,image/png" hidden>
-          <div class="fotos" id="fotos"></div>
-          <button type="button" class="btn btn-ia" id="describir" hidden><i class="ph ph-sparkle" aria-hidden="true"></i><span>Describir con IA</span></button>
-          <p class="hint" id="ia-ayuda" hidden>La IA mira las fotos y escribe la descripción. Tú solo agregas el precio y las tallas.</p>
-        </div>
-        <div class="field">
-          <label class="label" for="desc">Descripción</label>
-          <textarea class="textarea" id="desc" rows="5" maxlength="3000" placeholder="ej. Polo oversize de algodón 20/1, colores negro, blanco y beige, tallas S al XL, a 25 soles; por mayor 18 desde 12 unidades. Hacemos delivery."></textarea>
-          <div class="ejemplos" aria-label="Ejemplos">
-            <span class="hint">Ejemplos:</span>
-            <button type="button" data-ej="Polo oversize de algodón 20/1, colores negro, blanco y beige, tallas S al XL, a 25 soles; por mayor 18 desde 12 unidades. Hacemos delivery.">Polo oversize</button>
-            <button type="button" data-ej="Casaca cortavientos para dama, con capucha, colores azul marino y palo rosa, tallas S M L, precio S/ 65">Casaca de dama</button>
-            <button type="button" data-ej="Jogger french terry para hombre, gris melange y negro, tallas M L XL, 45 soles, stock 30">Jogger hombre</button>
-            <button type="button" data-ej="Conjunto deportivo para niños, tallas 4 al 14, a 35 la unidad, docena a 360 soles">Conjunto niños</button>
-          </div>
-        </div>
-        <div class="field">
-          <span class="label">Lo que entendí</span>
-          <div class="detectado" id="detectado"><span class="hint">Escribe la descripción y aquí verás la prenda, tallas, colores y precio.</span></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. Ficha -->
-    <section class="card" aria-labelledby="t2">
-      <div class="card-head"><span class="num">2</span><div><h2 id="t2">Ficha de Marketplace</h2><p id="t2-sub">Se arma sola. Puedes cambiar cualquier campo.</p></div>
-        <div class="acc"><button type="button" class="btn btn-sm" id="rehacer" title="Vuelve a generar todos los campos desde la descripción"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i>Rehacer</button></div>
-      </div>
-      <div class="card-body">
-        <div class="mp" aria-label="Así se verá en Marketplace">
-          <div class="mp-img" id="mp-img"><i class="ph ph-image" aria-hidden="true"></i></div>
-          <div><div class="mp-precio" id="mp-precio">S/ —</div><div class="mp-titulo" id="mp-titulo">Título de la prenda</div><div class="mp-meta" id="mp-meta">Nuevo · Lima</div></div>
-        </div>
-        <div class="field">
-          <label class="label" for="f-titulo">Título <small id="c-titulo">0/100</small></label>
-          <input class="input" id="f-titulo" maxlength="100" data-campo="titulo">
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label class="label" for="f-precio">Precio por unidad</label>
-            <div class="input-pre"><span aria-hidden="true">S/</span><input class="input" id="f-precio" type="number" min="1" max="99999" step="1" inputmode="numeric" data-campo="precio"></div>
-          </div>
-          <div class="field">
-            <label class="label" for="f-estado">Estado</label>
-            <select class="select" id="f-estado" data-campo="estado"></select>
-          </div>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label class="label" for="f-categoria">Categoría</label>
-            <select class="select" id="f-categoria" data-campo="categoria"></select>
-          </div>
-          <div class="field">
-            <label class="label" for="f-disp">Disponibilidad</label>
-            <select class="select" id="f-disp" data-campo="disponibilidad"><option>En stock</option><option>Artículo único</option></select>
-          </div>
-        </div>
-        <div class="field">
-          <label class="label" for="f-desc">Descripción <small id="c-desc">0/5000</small></label>
-          <textarea class="textarea" id="f-desc" rows="12" maxlength="5000" data-campo="descripcion"></textarea>
-        </div>
-        <div class="field">
-          <label class="label" for="f-tag">Etiquetas <small>Enter para agregar · ayudan a que te encuentren</small></label>
-          <div class="etiquetas" id="etiquetas"><input id="f-tag" maxlength="40" placeholder="ej. polo negro"></div>
-        </div>
-        <p class="error-txt" id="falta" role="alert" hidden></p>
-      </div>
-      <div class="acciones">
-        <button type="button" class="btn btn-primary" id="a-cola"><i class="ph ph-queue" aria-hidden="true"></i><span>Agregar a la cola</span></button>
-        <button type="button" class="btn" id="a-borrador"><i class="ph ph-floppy-disk" aria-hidden="true"></i><span>Guardar borrador</span></button>
-        <button type="button" class="btn btn-ghost" id="a-cancelar" hidden><i class="ph ph-x" aria-hidden="true"></i>Cancelar edición</button>
-      </div>
-    </section>
-  </div>
-
-  <!-- 3. Cola -->
-  <section class="card" aria-labelledby="t3">
-    <div class="card-head"><span class="num">3</span><div><h2 id="t3">Cola y publicadas</h2><p id="ritmo-txt">Se publican una por una con pausas para cuidar tu cuenta.</p></div>
-      <div class="acc"><button type="button" class="btn btn-primary" id="publicar-cola"><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i><span>Publicar la cola</span></button></div>
-    </div>
-    <div class="filtros" role="group" aria-label="Filtrar por estado" id="filtros"></div>
-    <ul class="lista" id="lista"><li><span class="hint">Cargando…</span></li></ul>
-  </section>
+<div class="aviso aviso-warn" id="aviso-vendedor" hidden>
+<i class="ph ph-warning" aria-hidden="true"></i>
+<div><b>Falta tu WhatsApp y tu zona</b><p>Se ponen al final de cada descripción cuando están configurados.</p></div>
+</div>
+<div class="aviso aviso-info" id="aviso-facebook" hidden>
+<i class="ph ph-facebook-logo" aria-hidden="true"></i>
+<div><b>Cuenta de Marketplace pendiente</b><p>Puedes cargar imágenes y guardar borradores. Para buscar precios o publicar, conecta la cuenta en el Monitor.</p></div>
+<button type="button" class="btn btn-sm" id="conectar-fb">Ver cuenta</button>
+</div>
+<div class="grid">
+<section class="card" aria-labelledby="t1">
+<div class="card-head"><span class="num">1</span><div><h2 id="t1">Carga la imagen final</h2><p>Sube la imagen editada con Gemini y la IA completa todo por ti.</p></div>
+</div>
+<div class="card-body">
+<div class="field">
+<span class="label">Imagen final <small id="n-fotos">sin imagen</small></span>
+<div class="drop" id="drop" tabindex="0" role="button" aria-describedby="drop-ayuda">
+<i class="ph ph-images" aria-hidden="true"></i>
+<b>Selecciona o arrastra la imagen final aquí</b>
+<span id="drop-ayuda">JPG o PNG · se carga al instante · la IA la leerá automáticamente</span>
+</div>
+<input type="file" id="archivos" accept="image/jpeg,image/png" hidden>
+<div class="fotos" id="fotos"></div>
+<p class="hint" id="ia-ayuda" hidden>La IA lee la imagen para preparar el borrador. El precio se valida con anuncios reales del mercado.</p>
+</div>
+<p class="hint carga-final"><i class="ph ph-sparkle" aria-hidden="true"></i> Usa la imagen final editada con Gemini. Puedes elegirla desde el celular, Drive o el equipo.</p>
+<input type="hidden" id="desc">
+<div class="field">
+<span class="label">Lo que entendió la IA</span>
+<div class="detectado" id="detectado"><span class="hint">Carga una imagen final de Gemini y aquí aparecerán los datos que entendió la IA.</span></div>
+</div>
+</div>
+</section>
+<section class="card" aria-labelledby="t2">
+<div class="card-head"><span class="num">2</span><div><h2 id="t2">Ficha creada por IA</h2><p id="t2-sub">Se completa automáticamente a partir de la imagen.</p></div>
+<div class="acc"><button type="button" class="btn btn-sm" id="rehacer" title="Vuelve a leer la imagen con IA"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i><span>Volver a leer</span></button></div>
+</div>
+<div class="card-body">
+<div class="mp" aria-label="Así se verá en Marketplace">
+<div class="mp-img" id="mp-img"><i class="ph ph-image" aria-hidden="true"></i></div>
+<div><div class="mp-precio" id="mp-precio">S/ —</div><div class="mp-titulo" id="mp-titulo">Título de la prenda</div><div class="mp-meta" id="mp-meta">Nuevo · Lima</div></div>
+</div>
+<div class="ficha-ia" id="ficha-ia" aria-live="polite">
+<div class="ficha-ia-vacia" id="ficha-ia-vacia"><i class="ph ph-sparkle" aria-hidden="true"></i><b>Esperando la imagen</b><span>Cuando la cargues, la IA mostrará aquí título, precio, talla, color, detalles y descripción.</span></div>
+<dl class="ficha-ia-grid" id="ficha-ia-datos" hidden>
+<div><dt>Título</dt><dd id="ia-titulo">—</dd></div>
+<div><dt>Precio detectado</dt><dd id="ia-precio">—</dd></div>
+<div><dt>Estado</dt><dd id="ia-estado">—</dd></div>
+<div><dt>Categoría</dt><dd id="ia-categoria">—</dd></div>
+<div><dt>Disponibilidad</dt><dd id="ia-disponibilidad">—</dd></div>
+<div><dt>Marca</dt><dd id="ia-marca">No identificada</dd></div>
+<div><dt>Talla</dt><dd id="ia-talla">No identificada</dd></div>
+<div><dt>Color</dt><dd id="ia-color">No identificado</dd></div>
+<div class="ficha-ia-ancho"><dt>Detalles</dt><dd id="ia-detalles">No identificados</dd></div>
+<div class="ficha-ia-ancho"><dt>Descripción</dt><dd id="ia-descripcion">—</dd></div>
+</dl>
+<p class="hint precio-ia"><i class="ph ph-shield-check" aria-hidden="true"></i> El precio final no se inventa desde la imagen: Inventario lo contrasta con anuncios reales, enlaces y capturas antes de aprobar.</p>
+</div>
+<div hidden aria-hidden="true">
+<input id="f-titulo"><input id="f-precio"><input id="f-estado"><input id="f-categoria"><input id="f-disp"><textarea id="f-desc"></textarea><div id="etiquetas"><input id="f-tag"></div>
+</div>
+<p class="error-txt" id="falta" role="alert" hidden></p>
+</div>
+<div class="acciones">
+<button type="button" class="btn btn-primary" id="a-cola"><i class="ph ph-shield-check" aria-hidden="true"></i><span>Guardar borrador para aprobar</span></button>
+<button type="button" class="btn" id="a-borrador"><i class="ph ph-floppy-disk" aria-hidden="true"></i><span>Guardar borrador</span></button>
+<button type="button" class="btn btn-ghost" id="a-cancelar" hidden><i class="ph ph-x" aria-hidden="true"></i>Cancelar edición</button>
+</div>
+</section>
+</div>
+<section class="siguiente card" aria-labelledby="t3">
+<div class="siguiente-icon"><i class="ph ph-shield-check" aria-hidden="true"></i></div>
+<div class="siguiente-contenido"><span class="paso">Siguiente paso</span><h2 id="t3">Publicar y confirmar</h2><p>En este panel se valida el precio con anuncios comparables y se registra la aprobación desde dos celulares distintos.</p></div>
+<div class="siguiente-acciones"><a class="btn btn-primary" href="/publicar"><i class="ph ph-arrow-right" aria-hidden="true"></i>Ir a Publicar y confirmar</a><a class="btn btn-ghost" href="/inventario"><i class="ph ph-package" aria-hidden="true"></i>Ver inventario</a></div>
+</section>
 </main>
-
 <dialog id="ajustes" aria-labelledby="aj-t">
-  <form method="dialog" id="aj-form">
-    <div class="card-head"><div><h2 id="aj-t">Ajustes</h2><p>Datos que van en cada publicación.</p></div>
-      <div class="acc"><button type="button" class="btn btn-ghost btn-icon btn-sm" id="aj-cerrar" aria-label="Cerrar"><i class="ph ph-x"></i></button></div></div>
-    <div class="card-body">
-      <div class="field-row">
-        <div class="field"><label class="label" for="aj-nombre">Nombre de tu tienda</label><input class="input" id="aj-nombre" maxlength="60"></div>
-        <div class="field"><label class="label" for="aj-wa">WhatsApp</label><input class="input" id="aj-wa" inputmode="tel" maxlength="16" placeholder="9 dígitos"></div>
-      </div>
-      <div class="field"><label class="label" for="aj-zona">Zona de recojo</label><input class="input" id="aj-zona" maxlength="80" placeholder="ej. Mangomarca, SJL"></div>
-      <div class="field"><label class="label" for="aj-horario">Horario <small>opcional</small></label><input class="input" id="aj-horario" maxlength="80" placeholder="ej. Lunes a sábado, 9 a. m. – 7 p. m."></div>
-      <div class="field"><label class="label" for="aj-ubic">Ubicación en Marketplace</label><input class="input" id="aj-ubic" maxlength="80"><p class="hint">Distrito que se escribe en el campo «Ubicación» de Facebook.</p></div>
-      <div class="field-row">
-        <div class="field"><label class="label" for="aj-unisex">Categoría para prendas unisex</label><select class="select" id="aj-unisex"></select></div>
-        <div class="field"><label class="label" for="aj-tope">Máximo por día</label><input class="input" id="aj-tope" type="number" min="1" max="20"></div>
-      </div>
-      <label class="check"><input type="checkbox" id="aj-incluir-wa">Poner mi WhatsApp en la descripción</label>
-      <label class="check"><input type="checkbox" id="aj-delivery">Ofrecer envíos en todas las prendas</label>
-      <div class="field"><label class="label" for="aj-pie">Texto final <small>opcional</small></label><textarea class="textarea" id="aj-pie" rows="3" maxlength="500" placeholder="ej. También confeccionamos tu modelo por mayor."></textarea></div>
-      <div class="field"><label class="label" for="aj-motor">IA para «Describir con IA»</label>
-        <select class="select" id="aj-motor"><option value="hermes">Hermes · gratis (tarda ~1 minuto)</option><option value="claude">Claude · de pago, más rápido y preciso</option></select>
-        <p class="hint" id="aj-motor-ayuda">Hermes usa su modelo gratis instalado en esta PC.</p></div>
-      <div class="field" id="aj-clave-campo"><label class="label" for="aj-clave">Clave de Claude <small id="aj-clave-estado">no configurada</small></label>
-        <input class="input" id="aj-clave" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
-        <p class="hint">Para «Describir con IA». Se saca en console.anthropic.com → API Keys. Se guarda solo en esta PC. Escribe un guion (-) para borrarla.</p></div>
-      <div class="aviso aviso-info">
-        <i class="ph ph-facebook-logo" aria-hidden="true"></i>
-        <div><b>Sesión de Facebook</b><p>La primera vez abre el navegador e inicia sesión. Queda guardada en esta PC.</p></div>
-        <button type="button" class="btn btn-sm" id="login">Iniciar sesión</button>
-      </div>
-    </div>
-    <div class="acciones"><button type="submit" class="btn btn-primary" id="aj-guardar" value="ok"><i class="ph ph-check" aria-hidden="true"></i>Guardar</button></div>
-  </form>
+<form method="dialog" id="aj-form">
+<div class="card-head"><div><h2 id="aj-t">Ajustes</h2><p>Datos que van en cada publicación.</p></div>
+<div class="acc"><button type="button" class="btn btn-ghost btn-icon btn-sm" id="aj-cerrar" aria-label="Cerrar"><i class="ph ph-x"></i></button></div>
+</div>
+<div class="card-body">
+<div class="field">
+<label class="label" for="aj-monitor-cuenta">Cuenta de Facebook del Monitor</label>
+<select class="select" id="aj-monitor-cuenta">
+<option value="">Sin cuenta conectada</option>
+</select>
+<p class="hint" id="aj-monitor-estado" aria-live="polite">Consulta la cuenta administrada por el Monitor.</p>
+</div>
+<div class="sesion-acciones" style="margin-top:8px;">
+<a class="btn btn-sm" id="abrir-monitor" href="http://127.0.0.1:8095/#/facebook" target="_blank" rel="noopener"><i class="ph ph-arrow-square-out" aria-hidden="true"></i>Abrir Monitor</a>
+<p class="hint" id="monitor-en-pc" hidden>Abre el Monitor en la PC donde está conectado Facebook.</p>
+</div>
+</div>
+<div class="acciones"><button type="submit" class="btn btn-primary" id="aj-guardar" value="ok"><i class="ph ph-check" aria-hidden="true"></i>Guardar</button></div>
+</form>
 </dialog>
-
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/app.js"></script>
-<script src="/ui/nav.js"></script>
+<script src="/ui/app.js?v=20261222vender1"></script>
+<script src="/ui/nav.js?v=20261222vender1"></script>
 </body>
 </html>
