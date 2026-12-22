@@ -173,13 +173,11 @@ function sincronizar() {
     return;
   }
   if (!st.cargado) return;
-  const p = st.prendas.find(prenda => prenda.id === id) || (st.ficha?.id === id ? st.ficha : null);
+  const p = st.prendas.find(prenda => prenda.id === id);
   if (!p) {
-    if (!st.cerrandoClienta) {
-      history.replaceState(history.state, "", location.pathname);
-      sincronizar();
-      toast("Esta prenda ya no está disponible.");
-    }
+    history.replaceState(history.state, "", location.pathname);
+    sincronizar();
+    toast("Esta prenda ya no está disponible.");
     return;
   }
   const firma = JSON.stringify(p);
@@ -228,10 +226,7 @@ window.addEventListener("popstate", () => {
     const prenda = st.clientaPrendas[st.clientaIndice];
     cliente.close();
     if (prenda && idActual()) history.replaceState(history.state, "", hash(prenda.id));
-    st.cerrandoClienta = true;
-    if (prenda && !st.prendas.some(p => p.id === prenda.id)) st.ficha = prenda;
     sincronizar();
-    st.cerrandoClienta = false;
     if (idActual()) {
       window.scrollTo(0, st.fichaScroll);
       $("mostrar").focus({ preventScroll: true });

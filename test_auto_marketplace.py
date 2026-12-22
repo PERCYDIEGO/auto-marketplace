@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import tempfile
 import sys
@@ -530,6 +531,16 @@ class ApiTests(unittest.TestCase):
         salida = Image.open(io.BytesIO(fotos.normalizar(b.getvalue())))
         self.assertEqual(salida.size, (20, 40))
         self.assertFalse(salida.getexif())
+
+
+class VenderPantallaTests(unittest.TestCase):
+    def test_nada_externo_bloquea_la_lista(self):
+        html = (Path(__file__).resolve().parent / "ui" / "vender.html").read_text(encoding="utf-8")
+        externos = re.findall(r"<(?:script|link)[^>]*https://[^>]*>", html)
+        cargan = [e for e in externos if "preconnect" not in e]
+        self.assertTrue(cargan)
+        for etiqueta in cargan:
+            self.assertRegex(etiqueta, r'<script async |media="print"')
 
 
 class IaTests(unittest.TestCase):
