@@ -73,7 +73,10 @@ function pintarLista() {
   if (contenido === st.grid) return;
   const foco = document.activeElement?.dataset.vdId;
   st.grid = contenido;
+  const fotos = new Map([...$("cuadricula").querySelectorAll("img")].filter(i => i.complete && i.naturalWidth).map(i => [i.getAttribute("src"), i]));
   $("cuadricula").innerHTML = contenido;
+  // Las fotos ya vistas se reutilizan: al filtrar no vuelven a quedar en gris.
+  for (const img of $("cuadricula").querySelectorAll("img")) { const lista = fotos.get(img.getAttribute("src")); if (lista) img.replaceWith(lista); }
   if (foco) enfocarLista(foco);
 }
 

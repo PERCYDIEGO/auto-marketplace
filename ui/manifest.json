@@ -1,6 +1,6 @@
 {
-  "name": "Auto Marketplace",
-  "short_name": "Auto Marketplace",
+  "name": "ModaStore",
+  "short_name": "ModaStore",
   "description": "Toma fotos de tus prendas y envíalas a tu cola de Marketplace.",
   "lang": "es-PE",
   "start_url": "/",

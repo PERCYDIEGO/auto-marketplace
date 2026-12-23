@@ -248,6 +248,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .lista .ops { grid-column: 1 / -1; flex-wrap: wrap; }
 }
 .vacio { padding: 36px 20px; text-align: center; color: var(--text-3); display: grid; gap: 6px; justify-items: center; }
+.lista.inv li.vacio { grid-template-columns: minmax(0, 1fr); }
+.lista.inv li.ver-mas { grid-template-columns: minmax(0, 1fr); justify-items: center; }
 .vacio i { font-size: 34px; }
 .vacio b { color: var(--text); }
 

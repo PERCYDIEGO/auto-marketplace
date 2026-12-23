@@ -517,6 +517,7 @@ function pintarRevision() {
   }
 }
 
+const TANDA = 12;
 function pintar() {
   resumen(); pintarFiltros();
   pintarRevision();
@@ -527,6 +528,8 @@ function pintar() {
     || claseRevision(p) === st.revision).filter(p => !q || [p.ficha.titulo, p.clave_drive, p.codigo_prenda]
     .some(valor => String(valor || "").toLowerCase().includes(q)));
   st.aprobacionesVisibles = lista.filter(POR_APROBAR);
+  const enlazada = st.focoInicialResuelto ? -1 : lista.findIndex(p => p.id === new URLSearchParams(location.search).get("foco"));
+  st.tope = Math.max(st.tope || TANDA, enlazada + 1);
   const m = memoriaFoco();
   if (!lista.length) {
     const msg = q ? ["magnifying-glass", "No hay prendas con ese nombre", "Prueba con otra palabra."]
@@ -541,7 +544,11 @@ function pintar() {
     $("lista").innerHTML = `<li class="vacio"><i class="ph ph-${msg[0]}" aria-hidden="true"></i><b>${msg[1]}</b><span>${msg[2]}</span></li>`;
     return;
   }
-  $("lista").innerHTML = lista.map(fila).join("");
+  // Por tandas: 67 fichas juntas eran ~240 MB de fotos y el navegador del celular se recargaba.
+  // El data-id de «Ver más» es la ficha que sigue: así el foco pasa solo a ella.
+  const resto = lista.length - st.tope;
+  $("lista").innerHTML = lista.slice(0, st.tope).map(fila).join("") + (resto > 0
+    ? `<li class="ver-mas" data-id="${esc(lista[st.tope].id)}"><button type="button" class="btn" data-ver-mas>Ver ${Math.min(TANDA, resto)} más (${resto === 1 ? "queda" : "quedan"} ${resto})</button></li>` : "");
   for (const [id, val] of Object.entries(st.valores)) {
     const inp = document.querySelector(`[data-precio="${id}"]`);
     if (inp) { inp.value = val; marcarCambio(inp); }
@@ -597,10 +604,12 @@ async function cargar(manual = false, mantenerId = null) {
     }
   } catch (e) {
     if (carga !== cargaInventario) return;
+    // Un corte de red no borra lo ya cargado: la lista y los filtros siguen sirviendo.
+    if (st.firma) { $("estado-txt").textContent = "Sin conexión"; return; }
     if (!st.error) {
       st.error = true;
       $("lista").innerHTML = `<li class="vacio"><i class="ph ph-plug" aria-hidden="true"></i><b>No pudimos abrir tu inventario</b>
-        <span>Revisa que el programa Auto Marketplace siga abierto en la computadora.</span>
+        <span>Revisa tu conexión y vuelve a intentar.</span>
         <button type="button" class="btn btn-sm" id="reintentar"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Reintentar</button></li>`;
       $("reintentar").onclick = () => cargar(true);
     }
@@ -938,9 +947,10 @@ $("aplicar").onclick = async () => {
   catch (e) { toast(e.message, "warning"); }
   finally { ocupado(b, false); setTimeout(() => cargar(true), 1500); }
 };
-$("filtros").onclick = e => { const b = e.target.closest("button"); if (b) { st.filtro = b.dataset.f; pintar(); } };
+$("filtros").onclick = e => { const b = e.target.closest("button"); if (b) { st.filtro = b.dataset.f; st.tope = TANDA; pintar(); } };
+$("lista").addEventListener("click", e => { if (e.target.closest("[data-ver-mas]")) { st.tope += TANDA; pintar(); } });
 $("buscar").oninput = e => {
-  st.q = e.target.value;
+  st.q = e.target.value; st.tope = TANDA;
   if (PUBLICAR_PAGE && st.q.trim()) st.revision = "todas";
   pintar();
 };
@@ -948,12 +958,12 @@ $("revision-filtros").onclick = e => {
   const b = e.target.closest("button[data-revision]");
   if (!b) return;
   st.filtro = "aprobar";
-  st.revision = b.dataset.revision;
+  st.revision = b.dataset.revision; st.tope = TANDA;
   pintar();
 };
 
 if (PUBLICAR_PAGE) {
-  document.title = "Publicar y confirmar · Auto Marketplace";
+  document.title = "Publicar y confirmar · ModaStore";
   $("flujo-publicar").hidden = false;
   $("t-inv").textContent = "Prendas listas para confirmar";
   $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra las dos aprobaciones antes de publicar.";

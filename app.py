@@ -64,7 +64,9 @@ app.json.ensure_ascii = False
 if nube.remoto():
     app.secret_key = os.environ["AM_SECRETO"]  # firma la cookie de sesión
     app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                      PERMANENT_SESSION_LIFETIME=timedelta(days=30))
+                      PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+                      # Renovar la cookie en cada respuesta (Vary: Cookie) anulaba la caché de las fotos.
+                      SESSION_REFRESH_EACH_REQUEST=False)
 CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(",") if c.strip()}
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.

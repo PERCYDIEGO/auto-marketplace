@@ -177,7 +177,7 @@ async function cargar(nueva = false) {
     if (st.sel && !conv(st.sel)) st.sel = null;
     pintarLista(); pintarHilo(nueva);
     const n = j.sin_leer || 0;
-    document.title = (n ? `(${n}) ` : "") + "Mensajes · Auto Marketplace";
+    document.title = (n ? `(${n}) ` : "") + "Mensajes · ModaStore";
     document.querySelectorAll("[data-nav-num]").forEach(b => { b.hidden = !n; b.textContent = n; b.setAttribute("aria-label", `${n} sin leer`); });
   } catch (e) {
     if (!st.error) { st.error = true; $("revisado").textContent = "No pude conectar con el programa. Revisa que siga abierto."; }
