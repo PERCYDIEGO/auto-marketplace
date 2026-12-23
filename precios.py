@@ -11,6 +11,7 @@ TÚ ya pusiste a prendas del mismo tipo. Siempre es una propuesta: el precio lo 
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 
@@ -56,17 +57,11 @@ def tipo_de(d: dict) -> str:
 
 
 def sugerir(d: dict, inventario: list[dict] | None = None) -> dict:
-    """Precio propuesto y su confianza. Sin comparables, una prenda nueva puede usar el piso de tienda."""
-    s = _sugerir(d, inventario)          # aquí «precio» es el precio CONFIABLE (sin descuento)
+    """Precio propuesto, confianza y segunda opinión vigente."""
+    s = _precio_sugerido(d, inventario)
     debate = d.get("debate_precio") or {}
     monto_debatido = int(debate.get("recomendado") or 0)
-    s = _aplicar_piso_tienda(s, d)
-    # Dos pasos separados: 1) precio confiable (lo que vale), 2) tu descuento (por prenda, o el de Ajustes).
-    ref = int(s.get("precio") or 0)
-    desc = descuento_de(d)
-    s["referencia"], s["descuento"] = ref, desc
-    s["precio"] = _redondear(ref * (1 - desc / 100)) if ref and desc else ref
-    if s.get("fuente") == "mercado" and monto_debatido > 0:
+    if monto_debatido > 0 and s["precio"]:
         from revision_precio import fuentes
         firma = fuentes(d)["firma"]
         if firma and debate.get("firma") == firma:
@@ -78,6 +73,21 @@ def sugerir(d: dict, inventario: list[dict] | None = None) -> dict:
     if s.get("precio"):
         s["confianza"], s["confianza_razon"] = confianza(s, d)
     return s
+
+
+def _precio_sugerido(d: dict, inventario: list[dict] | None = None) -> dict:
+    import mercado
+    s = _sugerir(d, inventario)
+    ref, desc = s["precio"], descuento_de(d)
+    exacto = ref * (100 - desc) / 100
+    redondeado = _redondear(exacto) if ref else 0
+    mer = d.get("mercado") or {}
+    nuevas = mer.get("nuevas")
+    if nuevas is None:
+        nuevas = mercado.cuantas_nuevas(d)
+    s.update(precio=redondeado, referencia=ref, descuento=desc, redondeado=exacto != redondeado,
+             nuevas=nuevas if mer.get("consulta") == mercado.consulta_de(d) else 0, min_nuevas=mercado.MIN_NUEVAS)
+    return _aplicar_piso_tienda(s, d)
 
 
 CONFIANZA_TXT = {1: "Muy baja", 2: "Baja", 3: "Media", 4: "Alta", 5: "Muy alta"}
@@ -118,32 +128,36 @@ def piso_tienda() -> float:
 def _aplicar_piso_tienda(s: dict, d: dict) -> dict:
     import mercado
     t = tienda_de(d)
-    if not t or not mercado.es_nueva(d):
-        return s
-    s = dict(s)
-    s["tienda"] = t
-    referencia = (f"Nueva en {t.get('tienda', 'tienda')} cuesta de S/ {t['min']} a S/ {t['max']} "
-                  f"(la mitad, menos de S/ {round(t['mediana'])})")
-    if s.get("fuente") == "mercado" or (d.get("sugerido_manual") or {}).get("precio"):  # la foto manda sobre la tienda
-        s["razon"] = f"{s.get('razon', '')} {referencia} como referencia.".strip()
-        return s
-    pct = piso_tienda()
-    piso = _redondear(float(t["mediana"]) * pct / 100)
-    nota = f"{referencia}; no se propone menos del {pct:g} %: S/ {piso}."
-    if int(s.get("precio") or 0) < piso:
-        antes = int(s.get("precio") or 0)
-        s.update(precio=piso, fuente="tienda", min=piso, max=max(int(t["max"]), piso),
-                 razon=(f"{nota} " + (f"(En Marketplace la mitad pide menos de S/ {round(float((d.get('mercado') or {}).get('mediana') or antes))}.) " if antes else "")
-                        + "Es una guía: tú decides."))
-    else:
-        s["razon"] = f"{s.get('razon', '')} {nota}".strip()
+    marca = mercado.marca_de(d)
+    confirmada = bool(marca and d.get("marca_confirmada") == marca)
+    posible = 0
+    pct = piso_tienda() if t else 0
+    referencia_tienda = ""
+    if t:
+        s["tienda"] = t
+        mn, mx, med = (float(t.get(k) or 0) for k in ("min", "max", "mediana"))
+        if med:
+            referencia_tienda = (f"Nueva en {t.get('tienda', 'tienda')} cuesta de S/ {mn:g} a S/ {mx:g}"
+                                 f" (mediana S/ {med:g}).")
+            s["razon"] += f" {referencia_tienda}"
+        if marca and mercado.es_nueva(d) and int(t["n"]) >= 5 and 0 < mn <= mx <= 3 * mn and med > 0:
+            posible = math.ceil(med * pct / 500) * 5
+    piso = posible if confirmada else 0
+    aplicado = piso > s["precio"]
+    s.update(piso=piso, piso_aplicado=aplicado, piso_posible=posible, piso_porcentaje=pct,
+             marca=marca, marca_confirmada=confirmada)
+    if aplicado:
+        if not s["precio"]:
+            s.update(fuente="tienda", min=piso, max=max(int(t["max"]), piso), razon=referencia_tienda)
+        s["precio"] = piso
+        s["razon"] += f" Mínimo de tienda: S/ {piso} ({pct:g} % del precio nuevo)."
     return s
 
 
 def confianza(s: dict, d: dict) -> tuple[int, str]:
     """1 a 5: cuánto respaldo real tiene el precio.
     Marketplace: más anuncios parecidos = más confianza; sube si se comparó con ropa NUEVA (como la tuya),
-    baja si se comparó con usada o si los precios estaban muy dispersos. Estimado (sin anuncios): 1 o 2."""
+    baja si se comparó con usada o si los precios estaban muy dispersos."""
     t = tienda_de(d)
     if s.get("fuente") == "tienda":
         n = int(t.get("n") or 0)
@@ -169,14 +183,18 @@ def confianza(s: dict, d: dict) -> tuple[int, str]:
         if mn and mx / mn > 3:
             nivel -= 1
             partes.append(f"precios muy dispersos (S/ {mn} a {mx})")
-        if t:
+        if s.get("piso_aplicado"):
             nivel += 1
             partes.append(f"confirmado con el precio nuevo en {t.get('tienda', 'tienda')}")
         nivel = max(1, min(5, nivel))
         return nivel, "Basado en " + ", ".join(partes) + "."
+    if s.get("piso_aplicado"):
+        return 3, "Estimado por prenda, marca y estado, con el mínimo de tienda aplicado."
+    if s.get("muestras"):
+        return 2, "Estimado por prenda, marca y estado. Los anuncios sirven de referencia."
     if (d.get("sugerido_manual") or {}).get("precio") or "Tus otr" in str(s.get("razon") or ""):
-        return 2, "Sin anuncios para comparar: estimado por prenda, marca y estado (y tus otros precios)."
-    return 1, "Sin anuncios para comparar: solo un estimado por tipo de prenda, marca y estado."
+        return 2, "Estimado por prenda, marca y estado, con referencias propias."
+    return 1, "Estimado por tipo de prenda, marca y estado."
 
 
 def _sugerir(d: dict, inventario: list[dict] | None = None) -> dict:
@@ -184,30 +202,47 @@ def _sugerir(d: dict, inventario: list[dict] | None = None) -> dict:
     Manda lo que cobran en Marketplace Lima (mercado.py, menos el descuento); si no hay, las reglas."""
     import mercado
     mer = d.get("mercado") or {}
-    if int(mer.get("precio") or 0) > 0 and mer.get("consulta") == mercado.consulta_de(d):
+    if mercado.fija_precio(d):
         # Precio confiable = lo que pide la mitad de los anuncios parecidos (la mediana), SIN descuento.
-        med = float(mer.get("mediana") or 0) or int(mer["precio"]) / (1 - float(mer.get("descuento") or 10) / 100)
+        med = float(mer.get("mediana") or 0)
+        if not med:
+            desc_guardado = mer.get("descuento")
+            desc_guardado = float(desc_guardado) if desc_guardado is not None else 10
+            med = _redondear(int(mer["precio"]) / (1 - desc_guardado / 100))
         n = _redondear(med)
         razon = re.sub(r"\s*Con [\d.]+ % menos[^.]*: S/ \d+\.", "", str(mer.get("razon") or ""))
         # El rango es el REAL de los anuncios (no un ± inventado): así cuadra con «¿Por qué?».
-        return {"precio": n, "min": int(mer.get("min") or _redondear(n * 0.85)),
+        return {"precio": med, "min": int(mer.get("min") or _redondear(n * 0.85)),
                 "max": int(mer.get("max") or _redondear(n * 1.15)), "fuente": "mercado",
                 "razon": f"{razon} Es una guía: tú decides.",
                 "muestras": mer.get("muestras") or [], "busqueda": mer.get("busqueda") or "",
                 "fecha": mer.get("fecha") or ""}
     r = _sugerir_reglas(d, inventario)
     r["fuente"] = "estimado"
-    if mer.get("fecha") and mer.get("consulta") == mercado.consulta_de(d):  # se buscó pero no hubo con qué comparar
-        if r["precio"]:
-            r["razon"] = f"Estimado por prenda, marca y estado. {mer.get('razon', '')} {r['razon']}".strip()
+    if mer and mer.get("consulta") == mercado.consulta_de(d):
+        muestras = mer.get("muestras") or []
+        n = int(mer.get("n") or len(muestras))
+        nuevas = mer.get("nuevas")
+        if nuevas is None:
+            nuevas = mercado.cuantas_nuevas(d)
+        if mercado.es_nueva(d):
+            razon = f"Estimado: solo {nuevas} de {n} anuncios dicen “nuevo”; hacen falta {mercado.MIN_NUEVAS} para fijar el precio."
+        else:
+            razon = "Estimado: los anuncios disponibles sirven de referencia." if n else "Estimado sin anuncios."
+        mediana = float(mer.get("mediana") or 0)
+        if mediana:
+            mn, mx = float(mer.get("min") or 0), float(mer.get("max") or 0)
+            razon += (f" En Marketplace, de S/ {mn:g} a S/ {mx:g}, con mediana S/ {mediana:g}." if mn and mx
+                      else f" Mediana de Marketplace: S/ {mediana:g}.")
+        r["razon"] = f"{razon} {r['razon']}"
         r.update(busqueda=mer.get("busqueda") or "", fecha=mer.get("fecha") or "", muestras=mer.get("muestras") or [])
     return r
 
 
 def _sugerir_reglas(d: dict, inventario: list[dict] | None = None) -> dict:
     manual = d.get("sugerido_manual")  # estimado de alguien que miró la foto: manda sobre las reglas
-    if isinstance(manual, dict) and int(manual.get("precio") or 0) > 0:
-        n = int(manual["precio"])
+    if isinstance(manual, dict) and type(manual.get("precio")) is int and manual["precio"] > 0:
+        n = manual["precio"]
         return {"precio": n, "min": int(manual.get("min") or _redondear(n * 0.9)),
                 "max": int(manual.get("max") or _redondear(n * 1.1)),
                 "razon": str(manual.get("razon") or "") + " Es una guía: tú decides."}

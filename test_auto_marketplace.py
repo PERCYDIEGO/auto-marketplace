@@ -266,8 +266,9 @@ class ApiTests(unittest.TestCase):
         d = almacen.actualizar(pid, lambda x: x.update(mercado={"consulta": mercado.consulta_de(x),
                                                                "fecha": almacen.ahora(), "muestras": []}))
         self.assertTrue(fuentes(d)["vigente"])
-        self.assertFalse(fuentes(d)["firma"])
-        self.assertFalse(fuentes(d)["estimado"])
+        estimado_reglas = fuentes(d)
+        self.assertTrue(estimado_reglas["firma"])
+        self.assertTrue(estimado_reglas["estimado"])
         self.assertEqual(self.c.post(inventario, json=aprobado).status_code, 409)
         self.assertEqual(self.c.post(venta, json={"accion": "vendida"}).status_code, 409)
 
@@ -276,7 +277,7 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(rev["estimado"])
         self.assertTrue(rev["firma"])
         for invalido in (None, 0, True, "100", 100.5):
-            self.assertFalse(fuentes({**d, "sugerido_manual": {"precio": invalido}})["firma"])
+            self.assertEqual(fuentes({**d, "sugerido_manual": {"precio": invalido}})["firma"], estimado_reglas["firma"])
         self.assertNotEqual(fuentes({**d, "sugerido_manual": {"precio": 101}})["firma"], rev["firma"])
         viejo = (datetime.now() - timedelta(days=mercado.VIGENCIA_DIAS + 1)).isoformat()
         self.assertFalse(fuentes({**d, "mercado": {**d["mercado"], "fecha": viejo}})["firma"])
@@ -458,6 +459,99 @@ class ApiTests(unittest.TestCase):
             r = self.c.post(url)
         self.assertEqual(r.status_code, 400)
         self.assertIn("Hermes", r.get_json()["error"])
+
+    def test_costo_guarda_y_borra_sin_cambiar_la_ficha_ni_salir_en_catalogo(self):
+        f = ficha.generar("vestido negro talla M a 100 soles")
+        d = almacen.crear("Vestido negro", f, [])
+        pid = d["id"]
+        aprobaciones = [{"huella": almacen.huella_ficha(f), "dispositivo_id": "celular-uno"}]
+        almacen.poner_estado(pid, "publicado", aprobaciones=aprobaciones)
+        url = f"/api/inventario/{pid}"
+        for invalido in (True, -1, 100000, 12.5, "12"):
+            self.assertEqual(self.c.post(url, json={"accion": "costo", "costo": invalido}).status_code, 400)
+        for monto, borrar in ((0, None), (61, "")):
+            p = self.c.post(url, json={"accion": "costo", "costo": monto}).get_json()["prenda"]
+            self.assertEqual(p["costo"], monto)
+            datos = almacen.leer(pid)
+            self.assertEqual((datos["ficha"], datos["aprobaciones"], datos["costo"]), (f, aprobaciones, monto))
+            tarjeta = self.c.get("/api/catalogo").get_json()["prendas"][0]
+            self.assertEqual(tarjeta["id"], pid)
+            self.assertNotIn("costo", tarjeta)
+            p = self.c.post(url, json={"accion": "costo", "costo": borrar}).get_json()["prenda"]
+            self.assertNotIn("costo", p)
+            self.assertNotIn("costo", almacen.leer(pid))
+
+    def test_debate_de_estimado_vigente(self):
+        import mercado
+        from revision_precio import fuentes
+
+        f = ficha.generar("vestido negro talla M a 100 soles")
+        pid = almacen.crear("Vestido negro", f, [])["id"]
+        muestras = [{"titulo": "Vestido usado", "precio": 50,
+                     "url": f"https://www.facebook.com/marketplace/item/{i}"} for i in range(1, 4)]
+        d = almacen.actualizar(pid, lambda x: x.update(mercado={
+            "consulta": mercado.consulta_de(x), "fecha": almacen.ahora(), "muestras": muestras}))
+        rev = fuentes(d)
+        self.assertTrue(rev["estimado"])
+        with mock.patch.object(self.app, "_lanzar", return_value=True) as lanzar, \
+                mock.patch.object(self.app, "corriendo", return_value=None):
+            self.assertEqual(self.c.post(f"/api/inventario/{pid}/debate-precio").status_code, 200)
+            lanzar.assert_called_once_with(["--debate-precio", "--ids", pid])
+
+    def test_titulo_visto_requiere_resolver_el_posible_duplicado(self):
+        import cuenta_facebook
+        import mercado
+        import publicar_marketplace as pm
+        from revision_precio import fuentes
+
+        f = ficha.generar("vestido verde talla M a 100 soles")
+        pid = almacen.crear("Vestido verde", f, [])["id"]
+
+        def preparar(d):
+            d["mercado"] = {"consulta": mercado.consulta_de(d), "fecha": almacen.ahora()}
+            d["aprobaciones"] = [{"dispositivo_id": dev, "huella": almacen.huella_ficha(d["ficha"]),
+                                  "fuentes": fuentes(d)["firma"]} for dev in ("celular-uno", "celular-dos")]
+            d["estado"] = "en_cola"
+
+        d = almacen.actualizar(pid, preparar)
+        titulo = d["ficha"]["titulo"]
+        cuenta = f"qa-{pid}"
+        bot = mock.MagicMock()
+        bot.__enter__.return_value = bot
+        bot.sesion = {"cuenta": cuenta}
+        bot.ya_publicadas.return_value = titulo.lower()
+        with mock.patch.object(sys, "argv", ["publicar_marketplace.py", "--ids", pid]), \
+                mock.patch.multiple(pm, corriendo=mock.Mock(return_value=None), tomar_turno=mock.Mock(return_value=True),
+                                    reparar_trabadas=mock.Mock(), estado=mock.Mock(), log=mock.Mock(),
+                                    BotMarketplace=mock.Mock(return_value=bot)), \
+                mock.patch.object(cuenta_facebook, "hipertex_ocupado", return_value=None), \
+                mock.patch.object(almacen, "config", return_value={"ritmo": {"hora_desde": 0, "hora_hasta": 24}}):
+            self.assertEqual(pm.main(), 0)
+        bot.llenar.assert_not_called()
+        bot.publicar.assert_not_called()
+        d = almacen.leer(pid)
+        self.assertEqual(d["estado"], "error")
+        self.assertFalse(d.get("publicado"))
+        duplicado = d["posible_duplicado"]
+        self.assertEqual((duplicado["titulo"], duplicado["cuenta_fb"]), (titulo, cuenta))
+        self.assertTrue(duplicado["fecha"])
+        self.assertIsNone(pm.tomar_ficha_para_publicar(pid))
+        url = f"/api/inventario/{pid}"
+        self.assertEqual(self.c.post(url, json={"accion": "publicar"}).status_code, 409)
+        r = self.c.post(url, json={"accion": "es_otra"})
+        self.assertEqual(r.get_json()["prenda"]["estado"], "en_cola")
+        self.assertEqual(almacen.leer(pid)["duplicado_descartado"], titulo)
+        self.assertEqual(self.c.post(url, json={"accion": "es_otra"}).status_code, 409)
+        almacen.poner_estado(pid, "error", posible_duplicado=duplicado, aprobaciones=[])
+        self.assertEqual(self.c.post(url, json={"accion": "es_otra"}).get_json()["prenda"]["estado"], "borrador")
+        almacen.poner_estado(pid, "error", posible_duplicado=duplicado)
+        r = self.c.post(url, json={"accion": "ya_publicada"})
+        self.assertEqual(r.get_json()["prenda"]["estado"], "publicado")
+        actual = almacen.leer(pid)
+        self.assertTrue(actual["publicado"])
+        self.assertEqual(actual["cuenta_fb"], cuenta)
+        self.assertNotIn("posible_duplicado", actual)
+        self.assertEqual(self.c.post(url, json={"accion": "ya_publicada"}).status_code, 409)
 
     def test_aprobaciones_simultaneas_y_validacion_final(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -1137,7 +1231,7 @@ class ImportarDriveTests(unittest.TestCase):
              "ficha": {"titulo": "Vestido largo azul para mujer", "precio": 0,
                        "descripcion": "Vestido largo azul para mujer talla S", "estado": "Nuevo"},
              "descripcion_original": "Vestido largo azul para mujer, talla S",
-             "mercado": {"precio": 120, "mediana": 130, "descuento": 10, "n": 15,
+             "mercado": {"precio": 120, "mediana": 130, "descuento": 10, "n": 15, "solo_nuevas": True,
                          "min": 100, "max": 160, "consulta": "vestido", "fecha": "2026-12-18T10:00:00"}}
         import precios
         s = precios.sugerir(d, [d])
@@ -1230,12 +1324,27 @@ class MercadoTests(unittest.TestCase):
 
     def test_prenda_nueva_se_compara_con_nuevas(self):
         import mercado
-        m = self.muestras(("Vestido Zara nuevo con etiqueta", 120), ("Vestido Zara nuevo", 110), ("Vestido Zara sin uso", 100),
-                          ("Vestido Zara usado", 40), ("Vestido Zara", 50), ("Vestido Zara poco uso", 45))
-        r = mercado.calcular(m, "Vestido", "zara", 10, nueva=True)
-        self.assertEqual((r["n"], r["precio"], r["min"], r["max"]), (3, 100, 100, 120))  # mediana 110 − 10 %
-        r = mercado.calcular(m[3:], "Vestido", "zara", 10, nueva=True)  # sin nuevas: avisa que la tuya vale más
-        self.assertIn("segunda mano", r["razon"])
+        m = self.muestras(("Vestido Zara nuevo con etiqueta", 120), ("Vestido Zara nuevo", 110),
+                          ("Vestido Zara sin uso", 100), ("Vestido Zara satinado sin estrenar", 115),
+                          ("Vestido Zara satinado con etiqueta", 105), ("Vestido Zara usado", 45))
+        d = self.prenda("Vestido Zara")
+        for cantidad, fija in ((4, False), (5, True)):
+            r = mercado.calcular(m[:cantidad] + m[-1:], "Vestido", "zara", 10, nueva=True, detalles=("satinado",))
+            d["mercado"] = dict(r, consulta="vestido zara")
+            self.assertEqual(r["nuevas"], cantidad)
+            self.assertEqual(mercado.fija_precio(d), fija)
+            del d["mercado"]["nuevas"]
+            self.assertEqual(mercado.cuantas_nuevas(d), cantidad)
+            self.assertEqual(mercado.fija_precio(d), fija)
+        self.assertEqual((r["n"], r["precio"], r["min"], r["max"]), (5, 100, 100, 120))
+
+    def test_estimado_por_reglas_firma_estable_si_cambia_precio(self):
+        from revision_precio import fuentes
+        d = self.prenda("Vestido Zara", mercado={"consulta": "vestido zara", "fecha": almacen.ahora()})
+        rev = fuentes(d)
+        self.assertTrue(rev["estimado"])
+        self.assertTrue(rev["firma"])
+        self.assertEqual(fuentes({**d, "ficha": {**d["ficha"], "precio": 123}})["firma"], rev["firma"])
 
     def test_descarta_otras_prendas_lotes_y_ninas(self):
         import mercado
@@ -1266,7 +1375,8 @@ class MercadoTests(unittest.TestCase):
     def test_sugerir_prefiere_mercado(self):
         import precios
         d = self.prenda("Vestido Zara blanco", mercado={"precio": 75, "consulta": "vestido zara", "razon": "En Marketplace…",
-                                                         "fecha": almacen.ahora(), "muestras": [], "busqueda": "u"})
+                                                         "fecha": almacen.ahora(), "muestras": [], "busqueda": "u",
+                                                         "n": 5, "solo_nuevas": True})
         s = precios.sugerir(d)
         self.assertEqual((s["precio"], s["fuente"]), (75, "mercado"))
         # si cambió la prenda (otra consulta), el precio de mercado viejo ya no vale
@@ -1277,7 +1387,8 @@ class MercadoTests(unittest.TestCase):
         import precios
         import revision_precio
         d = self.prenda("Vestido Zara", descuento=0,
-                        mercado={"precio": 90, "mediana": 100, "consulta": "vestido zara", "min": 50, "max": 150},
+                        mercado={"precio": 90, "mediana": 100, "consulta": "vestido zara", "min": 50, "max": 150,
+                                 "n": 5, "solo_nuevas": True},
                         debate_precio={"recomendado": 60, "firma": "qa"})
         with mock.patch.object(revision_precio, "fuentes", return_value={"firma": "qa"}):
             s = precios.sugerir(d)
@@ -1413,7 +1524,8 @@ class SincronizarPrecioTests(unittest.TestCase):
         d = almacen.crear("vestido zara", f, [])
         almacen.actualizar(d["id"], lambda x: x.update(origen="drive:prenda_1_100",
                                                      mercado={"precio": 50, "consulta": "vestido zara", "fecha": almacen.ahora(),
-                                                              "razon": "x", "min": 40, "max": 120}, **extra))
+                                                              "razon": "x", "min": 40, "max": 120,
+                                                              "solo_nuevas": True, "n": 5}, **extra))
         return d["id"]
 
     def test_borrador_toma_el_propuesto_con_su_texto(self):
@@ -1460,31 +1572,88 @@ class TiendaTests(unittest.TestCase):
         self.assertEqual((t["n"], t["mediana"], t["min"], t["max"]), (3, 590, 490, 690))
         self.assertEqual(tiendas.calcular(self.resultados(), "vestido", "zara")["n"], 0)
 
-    def test_piso_para_prenda_nueva(self):
+    def test_descarta_ninos_bebes_y_packs(self):
+        import tiendas
+        validos = self.resultados()
+        otros = [{**validos[0], "titulo": titulo}
+                 for titulo in ("Vestido de niña", "Vestidos de bebé", "Pack de vestidos")]
+        self.assertEqual(tiendas.calcular(validos + otros, "vestido", "guess")["n"], 3)
+
+    def prenda(self):
+        return {"id": "x", "estado": "borrador", "descuento": 10, "marca_confirmada": "guess",
+                "ficha": {"titulo": "Vestido Guess blanco", "descripcion": "", "estado": "Nuevo"},
+                "mercado": {"consulta": "vestido guess", "precio": 280, "mediana": 310,
+                            "n": 5, "solo_nuevas": True, "fecha": almacen.ahora(),
+                            "tienda": {"n": 5, "mediana": 591, "min": 490, "max": 690, "muestras": [],
+                                       "tienda": "Falabella"}}}
+
+    def test_piso_para_prenda_nueva_tras_descuento(self):
         import precios
-        d = {"id": "x", "estado": "borrador", "ficha": {"titulo": "Vestido Guess blanco", "descripcion": "", "estado": "Nuevo"},
-             "mercado": {"consulta": "vestido guess", "precio": 0, "fecha": almacen.ahora(),
-                         "tienda": {"n": 3, "mediana": 590, "min": 490, "max": 690, "muestras": [], "tienda": "Falabella"}}}
+        d = self.prenda()
         with mock.patch.object(precios, "piso_tienda", return_value=50.0):
             s = precios.sugerir(d)
-        self.assertEqual((s["referencia"], s["fuente"]), (295, "tienda"))  # precio confiable
-        self.assertEqual((s["descuento"], s["precio"]), (10, 265))          # y luego el descuento: 295 − 10 %
+        self.assertEqual((s["referencia"], s["descuento"], s["fuente"]), (310, 10, "mercado"))
+        self.assertEqual((s["piso"], s["precio"]), (300, 300))  # 310 − 10 % → 280, piso de 295.5 → 300
+        self.assertTrue(s["piso_aplicado"])
+        self.assertTrue(s["redondeado"])
         self.assertGreaterEqual(s["confianza"], 2)
-        d["mercado"].update(precio=90, mediana=100, min=60, max=120)
-        with mock.patch.object(precios, "piso_tienda", return_value=50.0):
-            s = precios.sugerir(d)
-        self.assertEqual((s["fuente"], s["referencia"], s["precio"]), ("mercado", 100, 90))
-        self.assertIn("como referencia", s["razon"])
         d["mercado"]["precio"] = 0
-        d["sugerido_manual"] = {"precio": 140}  # estimado mirando la foto: la tienda no lo sube
+        d["sugerido_manual"] = {"precio": 140}
         with mock.patch.object(precios, "piso_tienda", return_value=50.0):
             s = precios.sugerir(d)
-        self.assertEqual((s["fuente"], s["referencia"], s["precio"]), ("estimado", 140, 125))
-        self.assertIn("como referencia", s["razon"])
+        self.assertEqual((s["fuente"], s["referencia"], s["precio"]), ("estimado", 140, 300))
+        self.assertIn("Falabella", s["razon"])
         del d["sugerido_manual"]
-        d["ficha"]["estado"] = "Usado - Buen estado"  # usada: el piso de tienda no aplica
+        d.update(consulta_mercado="vestido guess", ficha={"titulo": "Artículo", "estado": "Nuevo"})
         with mock.patch.object(precios, "piso_tienda", return_value=50.0):
-            self.assertNotEqual(precios.sugerir(d).get("fuente"), "tienda")
+            self.assertEqual(precios.sugerir(d)["fuente"], "tienda")
+
+    def test_piso_requiere_marca_confirmada(self):
+        import precios
+        d = self.prenda()
+        for marca in ("", "zara"):
+            d["marca_confirmada"] = marca
+            with mock.patch.object(precios, "piso_tienda", return_value=50.0):
+                s = precios.sugerir(d)
+            self.assertEqual((s["precio"], s["piso"], s["piso_posible"]), (280, 0, 300))
+            self.assertFalse(s["piso_aplicado"])
+            self.assertIn("tienda", s)
+
+    def test_piso_requiere_prenda_nueva_y_suficientes_precios_de_tienda_cercanos(self):
+        import precios
+        for condicion, n, maximo in (("Usado - Buen estado", 5, 690), ("Nuevo", 4, 690), ("Nuevo", 5, 1500)):
+            d = self.prenda()
+            d["ficha"]["estado"] = condicion
+            d["mercado"]["tienda"].update(n=n, max=maximo)
+            with mock.patch.object(precios, "piso_tienda", return_value=50.0):
+                s = precios.sugerir(d)
+            self.assertEqual((s["precio"], s["piso_posible"]), (280, 0))
+            self.assertFalse(s["piso_aplicado"])
+
+
+class PapeleraTests(unittest.TestCase):
+    def test_borrar_con_nube_mueve_tambien_carpeta_local(self):
+        for remoto in ({"ficha": {"titulo": "Vestido"}}, None):
+            with self.subTest(remoto=remoto), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(almacen, "PRENDAS", Path(tmp)), \
+                    mock.patch.object(almacen.nube, "activa", return_value=True), \
+                    mock.patch.object(almacen.nube, "doc_leer", return_value=remoto) as leer, \
+                    mock.patch.object(almacen.nube, "doc_guardar") as guardar, \
+                    mock.patch.object(almacen.nube, "doc_borrar") as borrar:
+                pid = "20261222-100000-abcdef"
+                carpeta = almacen.carpeta(pid)
+                carpeta.mkdir()
+                (carpeta / "prenda.json").write_text("{}", encoding="utf-8")
+                almacen.borrar(pid)
+                self.assertFalse(carpeta.exists())
+                self.assertTrue((Path(tmp) / "_borradas" / pid / "prenda.json").is_file())
+                leer.assert_called_once_with(f"prendas/{pid}/prenda.json")
+                if remoto is None:
+                    guardar.assert_not_called()
+                    borrar.assert_not_called()
+                else:
+                    guardar.assert_called_once_with(f"prendas/_borradas/{pid}/prenda.json", remoto)
+                    borrar.assert_called_once_with(f"prendas/{pid}/prenda.json")
 
 
 class CuentaFacebookTests(unittest.TestCase):
@@ -1522,7 +1691,8 @@ class DescuentoTests(unittest.TestCase):
     def test_descuento_por_prenda(self):
         import precios
         d = {"ficha": {"titulo": "Vestido Zara", "estado": "Nuevo"},
-             "mercado": {"consulta": "vestido zara", "precio": 70, "mediana": 80, "min": 60, "max": 100, "razon": "x"}}
+             "mercado": {"consulta": "vestido zara", "precio": 70, "mediana": 80, "min": 60, "max": 100, "razon": "x",
+                         "n": 5, "solo_nuevas": True}}
         with mock.patch.object(almacen, "config", return_value={"descuento_mercado": 10}):
             s = precios.sugerir(d)
             self.assertEqual((s["referencia"], s["descuento"], s["precio"]), (80, 10, 70))

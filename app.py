@@ -487,6 +487,8 @@ def api_editar(pid: str):
                 x.setdefault("precios", []).append({"fecha": almacen.ahora(), "de": antes, "a": f["precio"], "fuente": "ficha"})
         d = almacen.actualizar(pid, cambio)
     elif accion == "cola":
+        if actual.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         errores = validar(actual.get("ficha") or {})
         if errores:
             return _error(" ".join(errores))
@@ -541,6 +543,8 @@ def api_inventario():
             debate = d.get("debate_precio") or {}
             if revision["firma"] and debate.get("firma") == revision["firma"]:
                 revision["debate"] = debate
+            elif debate:
+                revision["debate_viejo"] = debate
             r["revision_precio"] = revision
         salida.append(r)
     import mercado
@@ -595,8 +599,8 @@ def api_debate_precio(pid: str):
     if not d or d.get("estado") not in ("borrador", "error"):
         return _error("La prenda debe estar pendiente de aprobación.", 409)
     rev = fuentes(d)
-    if not rev["firma"] or rev["estimado"]:
-        return _error("Busca comparables vigentes antes de pedir el debate.", 409)
+    if not rev["puede_opinar"]:
+        return _error("Hacen falta 3 anuncios vigentes de Marketplace para pedir una opinión.", 409)
     if corriendo():
         return _error("Hay una revisión en curso. Espera a que termine.", 409)
     if not _lanzar(["--debate-precio", "--ids", pid]):
@@ -729,6 +733,8 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     """Valida y registra la aprobación dentro del candado de la ficha."""
     if d.get("estado") not in ("borrador", "error"):
         raise RechazoAprobacion("Esta prenda ya fue aprobada.")
+    if d.get("posible_duplicado"):
+        raise RechazoAprobacion("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
     v = cuerpo.get("precio")
     if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
         raise RechazoAprobacion("Escribe el precio en soles, solo números enteros.")
@@ -759,9 +765,9 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     rev = fuentes(d)
     firma = rev["firma"]
     if not firma:
-        raise RechazoAprobacion("Faltan fuentes vigentes para aprobar el precio. Busca anuncios comparables primero.", 409)
+        raise RechazoAprobacion("Busca anuncios vigentes antes de aprobar el precio.", 409)
     if firma != cuerpo.get("fuentes") or fuentes({**d, "ficha": f})["firma"] != firma:
-        raise RechazoAprobacion("Las fuentes o la prenda cambiaron. Vuelve a revisar los enlaces antes de aprobar.", 409)
+        raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
     actuales = almacen.aprobaciones(d, f)
     if any(str(x.get("dispositivo_id")) == dispositivo for x in actuales):
         raise RechazoAprobacion("Este celular ya aprobó esta prenda. Falta otro celular distinto.", 409)
@@ -811,6 +817,56 @@ def api_inventario_accion(pid: str):
         almacen.actualizar(pid, lambda x: x.update(descuento=n, precio_manual=False))
         precios.sincronizar()
         d = almacen.leer(pid)
+    elif accion == "costo":
+        v = cuerpo.get("costo")
+        if "costo" not in cuerpo or (v not in (None, "") and (type(v) is not int or not 0 <= v <= 99999)):
+            return _error("Escribe el costo en soles, solo números enteros (0 a 99 999), o déjalo vacío.")
+        if v in (None, ""):
+            d = almacen.actualizar(pid, lambda x: x.pop("costo", None))
+        else:
+            d = almacen.actualizar(pid, lambda x: x.update(costo=v))
+    elif accion == "marca":
+        import mercado
+        import precios
+        confirmada = cuerpo.get("confirmada")
+        if type(confirmada) is not bool:
+            return _error("Indica si confirmas la marca.")
+
+        def guardar_marca(actual):
+            if actual.get("estado") not in ("borrador", "error"):
+                raise RechazoAprobacion("La marca se confirma antes de aprobar.", 409)
+            marca = mercado.marca_de(actual)
+            if confirmada and marca:
+                actual["marca_confirmada"] = marca
+            else:
+                actual.pop("marca_confirmada", None)
+
+        try:
+            almacen.actualizar(pid, guardar_marca)
+        except RechazoAprobacion as exc:
+            return _error(str(exc), exc.codigo)
+        precios.sincronizar()
+        d = almacen.leer(pid)
+    elif accion in ("ya_publicada", "es_otra"):
+        def resolver_duplicado(actual):
+            duplicado = actual.pop("posible_duplicado", None)
+            if not duplicado:
+                raise RechazoAprobacion("Esta prenda no tiene un posible duplicado pendiente.", 409)
+            if accion == "ya_publicada":
+                if "cuenta_fb" in duplicado:
+                    actual["cuenta_fb"] = duplicado["cuenta_fb"]
+                almacen.cambiar_estado(actual, "publicado", "Confirmada en Marketplace", publicado=almacen.ahora())
+            else:
+                actual["duplicado_descartado"] = duplicado["titulo"]
+                if almacen.puede_publicar(actual):
+                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por 2 celulares distintos")
+                else:
+                    almacen.cambiar_estado(actual, "borrador", "por aprobar")
+
+        try:
+            d = almacen.actualizar(pid, resolver_duplicado)
+        except RechazoAprobacion as exc:
+            return _error(str(exc), exc.codigo)
     elif accion == "precio":
         v = cuerpo.get("precio")
         if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
@@ -862,6 +918,8 @@ def api_inventario_accion(pid: str):
         # Se guarda como descartada (no se borra) para que Drive no la vuelva a traer.
         d = almacen.poner_estado(pid, "descartado", "descartada", estado_previo=estado)
     elif accion == "publicar":
+        if d.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if estado not in ("borrador", "error"):
             return _error("Esta prenda ya está en la cola o publicada.")
         if not almacen.puede_publicar(d):
@@ -878,6 +936,8 @@ def api_inventario_accion(pid: str):
         except RechazoAprobacion as exc:
             return _error(str(exc), exc.codigo)
     elif accion == "republicar":
+        if d.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if estado != "vendido":
             return _error("Solo las vendidas se pueden publicar de nuevo.")
         d = almacen.poner_estado(pid, "en_cola", "para publicar de nuevo", vendido=None, url="")
@@ -967,6 +1027,8 @@ def api_publicar():
     if modo not in ("login", "revisar"):
         objetivos = ([almacen.leer(i) for i in ids] if ids
                      else [p for p in almacen.todas() if p.get("estado") == "en_cola"])
+        if any(p and p.get("posible_duplicado") for p in objetivos):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         bloqueadas = [p for p in objetivos if p and not almacen.puede_publicar(p)]
         if bloqueadas:
             for p in bloqueadas:
@@ -975,6 +1037,8 @@ def api_publicar():
             return _error("No se puede publicar: " + _falta_aprobaciones(bloqueadas[0]), 409)
     if modo == "revisar":
         prenda = almacen.leer(ids[0])
+        if prenda and prenda.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if not prenda or not almacen.puede_publicar(prenda):
             return _error("La revisión en Facebook requiere un precio con fuentes y dos aprobaciones.", 409)
     if not _lanzar(args, consola=True):

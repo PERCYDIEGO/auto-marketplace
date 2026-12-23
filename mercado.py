@@ -22,6 +22,7 @@ from ficha import _sin_tildes
 
 BUSCAR = "https://www.facebook.com/marketplace/lima/search/?query={q}&exact=false"
 MIN_MUESTRAS = 3        # con menos, la mediana no dice nada
+MIN_NUEVAS = 5
 VIGENCIA_DIAS = 7       # una búsqueda vale una semana: los precios no cambian tan rápido
 _PRECIO = re.compile(r"(?:S/\.?|\bPEN(?![a-z]))\s*(\d{1,3}(?:[ .,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)", re.I)
 # Anuncio de prenda nueva / de segunda mano, según lo que dice su título.
@@ -66,6 +67,21 @@ def _plano(texto: str) -> str:
 def es_nueva(d: dict) -> bool:
     f = d.get("ficha") or {}
     return (f.get("estado") or "Nuevo") == "Nuevo"
+
+
+def _dice_nueva(muestra: dict) -> bool:
+    titulo = _sin_tildes(str(muestra.get("titulo") or "").lower())
+    return bool(_NUEVA.search(titulo) and not _USADA.search(titulo))
+
+
+def cuantas_nuevas(d: dict) -> int:
+    return sum(_dice_nueva(m) for m in (d.get("mercado") or {}).get("muestras") or [])
+
+
+def fija_precio(d: dict) -> bool:
+    m = d.get("mercado") or {}
+    return bool(int(m.get("precio") or 0) > 0 and m.get("consulta") == consulta_de(d)
+                and (not es_nueva(d) or (m.get("solo_nuevas") and int(m.get("n") or 0) >= MIN_NUEVAS)))
 
 
 def descuento() -> float:
@@ -181,9 +197,8 @@ def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10,
     usadas = [m for m in parecidas if _plano(marca) in _plano(m["titulo"])] if marca else parecidas
     quien = f"{tipo.lower()}s {marca.title()}" if marca else f"{tipo.lower()}s"
     # Tu prenda nueva no se tasa con ropa de segunda mano si hay suficientes anuncios de nuevas.
-    nuevas = [m for m in usadas if _NUEVA.search(_sin_tildes(m["titulo"].lower()))
-              and not _USADA.search(_sin_tildes(m["titulo"].lower()))]
-    solo_nuevas = nueva and len(nuevas) >= MIN_MUESTRAS
+    nuevas = [m for m in usadas if _dice_nueva(m)]
+    solo_nuevas = nueva and len(nuevas) >= MIN_NUEVAS
     if solo_nuevas:
         usadas = nuevas
     nota_detalles = ""
@@ -191,7 +206,7 @@ def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10,
         raices = {_raiz_detalle(_sin_tildes(p.lower())) for p in detalles}
         detalladas = [m for m in usadas if raices.intersection(
             _raiz_detalle(p) for p in re.findall(r"\b\w+\b", _sin_tildes(m["titulo"].lower())))]
-        if len(detalladas) >= MIN_MUESTRAS:
+        if len(detalladas) >= (MIN_NUEVAS if solo_nuevas else MIN_MUESTRAS):
             usadas = detalladas
             nota_detalles = f" Se compararon solo anuncios con detalles de la consulta ({', '.join(detalles)})."
     for muestra in usadas:
@@ -200,8 +215,12 @@ def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10,
         # Fuera los extremos (el «S/ 1» de gancho y el lote de 10 prendas).
         med = statistics.median(m["precio"] for m in usadas)
         usadas = [m for m in usadas if med * 0.4 <= m["precio"] <= med * 2.5]
+    cantidad_nuevas = sum(_dice_nueva(m) for m in usadas)
     if len(usadas) < MIN_MUESTRAS:
-        return {"precio": 0, "mediana": 0, "n": len(usadas), "min": 0, "max": 0, "muestras": usadas,
+        precios = [m["precio"] for m in usadas]
+        return {"precio": 0, "mediana": statistics.median(precios) if precios else 0, "n": len(usadas),
+                "min": min(precios, default=0), "max": max(precios, default=0), "muestras": usadas,
+                "solo_nuevas": solo_nuevas, "nuevas": cantidad_nuevas,
                 "razon": (f"En Marketplace Lima no hubo {quien} para comparar." if not usadas else
                           f"En Marketplace Lima solo hubo {len(usadas)} {quien} para comparar (hacen falta {MIN_MUESTRAS}).")
                          + nota_detalles}
@@ -212,10 +231,10 @@ def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10,
     razon = (f"En Marketplace Lima hay {len(usadas)} {cuales} parecidos, de S/ {usadas[0]['precio']} a "
              f"S/ {usadas[-1]['precio']}; la mitad cuesta menos de S/ {round(med)}.") + nota_detalles
     if nueva and not solo_nuevas:
-        razon += (" Ojo: casi todos esos anuncios son de ropa de segunda mano y la tuya es nueva:"
-                  " puede valer más.")
+        razon += f" Solo {cantidad_nuevas} dicen que la prenda es nueva."
     return {"precio": precio, "mediana": med, "n": len(usadas), "min": usadas[0]["precio"],
-            "max": usadas[-1]["precio"], "solo_nuevas": solo_nuevas, "muestras": usadas, "razon": razon}
+            "max": usadas[-1]["precio"], "solo_nuevas": solo_nuevas, "nuevas": cantidad_nuevas,
+            "muestras": usadas, "razon": razon}
 
 
 def vigente(d: dict) -> bool:

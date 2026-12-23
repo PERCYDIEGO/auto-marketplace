@@ -535,13 +535,16 @@ def borrar(pid: str) -> None:
     c = carpeta(pid)
     if nube.activa():
         datos = nube.doc_leer(f"prendas/{pid}/prenda.json")
-        if datos is None:
+        if datos is None and not c.exists():
             raise FileNotFoundError(pid)
-        nube.doc_guardar(f"prendas/_borradas/{pid}/prenda.json", datos)  # las fotos se quedan en Supabase
-        nube.doc_borrar(f"prendas/{pid}/prenda.json")
-        _invalidar_inventario()
-        _invalidar_leer(pid)
-        return
+        if datos is not None:
+            nube.doc_guardar(f"prendas/_borradas/{pid}/prenda.json", datos)  # las fotos se quedan en Supabase
+            nube.doc_borrar(f"prendas/{pid}/prenda.json")
+        if not c.exists():
+            _invalidar_inventario()
+            _invalidar_leer(pid)
+            return
+    # En la PC el inventario se lee del disco: también hay que mover la carpeta o la prenda reaparece.
     papelera = PRENDAS / "_borradas"
     papelera.mkdir(exist_ok=True)
     shutil.move(str(c), str(papelera / pid))

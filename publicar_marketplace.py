@@ -416,7 +416,7 @@ def debate_precio(pid: str) -> int:
         rev = fuentes(d)
         anterior = d.get("debate_precio") or {}
         completo = anterior.get("firma") == rev["firma"] and len(anterior.get("opiniones") or []) == 3
-        if rev["firma"] and not rev["estimado"] and (pid or not completo):
+        if rev["puede_opinar"] and (pid or not completo):
             candidatas.append((d, rev))
 
     hechas = 0
@@ -438,13 +438,20 @@ def debate_precio(pid: str) -> int:
     return 0
 
 
+DETALLE_DUPLICADO = "Vimos un anuncio con este mismo título en tu Marketplace. Revisa si es esta prenda."
+
+
+def publicacion_habilitada(d: dict) -> bool:
+    return not d.get("posible_duplicado") and almacen.puede_publicar(d)
+
+
 def tomar_ficha_para_publicar(pid: str) -> dict | None:
     """Cierra la revisión y toma la ficha antes de enviar nada a una plataforma."""
     class FichaNoDisponible(ValueError):
         pass
 
     def marcar(d):
-        if d.get("estado") not in ("borrador", "error", "en_cola") or not almacen.puede_publicar(d):
+        if d.get("estado") not in ("borrador", "error", "en_cola") or not publicacion_habilitada(d):
             raise FichaNoDisponible(pid)
         d.update(estado="publicando", detalle="")
 
@@ -521,12 +528,12 @@ def main() -> int:
     else:
         prendas = [p for p in reversed(almacen.todas()) if p.get("estado") == "en_cola"]
     if prendas:
-        bloqueadas = [p for p in prendas if not almacen.puede_publicar(p)]
+        bloqueadas = [p for p in prendas if not publicacion_habilitada(p)]
         for p in bloqueadas:
-            if p.get("estado") == "en_cola":
+            if p.get("estado") == "en_cola" and not p.get("posible_duplicado"):
                 almacen.poner_estado(p["id"], "borrador", "Bloqueada: requiere fuentes vigentes y dos aprobaciones.")
             log(f"Bloqueada: {p['ficha'].get('titulo', '')} requiere fuentes vigentes y dos aprobaciones.")
-        prendas = [p for p in prendas if almacen.puede_publicar(p)]
+        prendas = [p for p in prendas if publicacion_habilitada(p)]
     # Ajustes de lo ya publicado (desde Inventario o Drive): vendidas que se quitan y precios cambiados.
     # Se hacen a cualquier hora y no cuentan para el tope: no son publicaciones nuevas.
     quitar = [] if (ids or a.revisar) else [p for p in almacen.todas() if p.get("estado") == "por_quitar"]
@@ -575,14 +582,15 @@ def main() -> int:
             vistas = None if (a.revisar or not prendas) else bot.ya_publicadas()
             for n, p in enumerate(prendas, 1):
                 actual = almacen.leer(p["id"])
-                if not actual or actual.get("estado") not in ("en_cola", "borrador", "error") or not almacen.puede_publicar(actual):
+                if not actual or actual.get("estado") not in ("en_cola", "borrador", "error") or not publicacion_habilitada(actual):
                     continue
                 p = actual
                 pid, f = p["id"], p["ficha"]
-                if vistas and ya_esta(f.get("titulo", ""), vistas):
-                    almacen.poner_estado(pid, "publicado", "ya estaba en Marketplace: no se sube de nuevo",
-                                         publicado=almacen.ahora(), **datos_cuenta)
-                    log(f"({n}/{total}) {f.get('titulo')}: ya estaba publicada, se salta.")
+                titulo = f.get("titulo", "")
+                if vistas and p.get("duplicado_descartado") != titulo and ya_esta(titulo, vistas):
+                    almacen.poner_estado(pid, "error", DETALLE_DUPLICADO,
+                                         posible_duplicado={"titulo": titulo, "fecha": almacen.ahora(), **datos_cuenta})
+                    log(f"({n}/{total}) {titulo}: {DETALLE_DUPLICADO}")
                     continue
                 errores = fichas.validar(f)
                 if errores:
@@ -607,7 +615,7 @@ def main() -> int:
                         bot.esperar_cierre()
                         break
                     ultima = almacen.leer(pid)
-                    if (not ultima or ultima.get("estado") != "publicando" or not almacen.puede_publicar(ultima)
+                    if (not ultima or ultima.get("estado") != "publicando" or not publicacion_habilitada(ultima)
                             or almacen.huella_ficha(ultima["ficha"]) != almacen.huella_ficha(f)):
                         if ultima and ultima.get("estado") == "publicando":
                             almacen.poner_estado(pid, "borrador", "La ficha cambió o perdió vigencia antes del envío.")
@@ -699,7 +707,7 @@ def publicar_mercadolibre(a) -> int:
         prendas = [p for p in reversed(almacen.todas()) if p.get("estado") == "en_cola"]
     
     if not a.revisar:
-        prendas = [p for p in prendas if p.get("estado") in ("en_cola", "borrador", "error") and almacen.puede_publicar(p)]
+        prendas = [p for p in prendas if p.get("estado") in ("en_cola", "borrador", "error") and publicacion_habilitada(p)]
         if not prendas:
             log("No hay prendas con precio validado y dos aprobaciones para Mercado Libre.")
             return 0
@@ -740,7 +748,7 @@ def publicar_mercadolibre(a) -> int:
             bot.iniciar_sesion()
             for n, p in enumerate(prendas, 1):
                 actual = almacen.leer(p["id"])
-                if not actual or actual.get("estado") not in ("en_cola", "borrador", "error") or not almacen.puede_publicar(actual):
+                if not actual or actual.get("estado") not in ("en_cola", "borrador", "error") or not publicacion_habilitada(actual):
                     continue
                 p = actual
                 pid, f = p["id"], p["ficha"]
