@@ -1035,7 +1035,7 @@ $("revision-filtros").onclick = e => {
 };
 
 if (PUBLICAR_PAGE) {
-  document.title = "Publicar y confirmar · ModaStore";
+  document.title = "Publicar y confirmar · ModaTexStore";
   $("flujo-publicar").hidden = false;
   $("t-inv").textContent = "Prendas listas para confirmar";
   $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra las dos aprobaciones antes de publicar.";

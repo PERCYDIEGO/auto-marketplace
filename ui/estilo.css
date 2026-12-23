@@ -443,7 +443,7 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 .lista.inv li.aprobar:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .lista.inv li.aprobar { scroll-margin-top: 80px; }
 @media (max-width: 680px) { .foto-grande { max-height: none; } .lista.inv li.aprobar { scroll-margin-top: 130px; } }
-@media (max-width: 420px) { .top { gap: 6px; } .marca b { font-size: 16px; } .marca .logo { width: 40px; height: 40px; } .top .estado-pub { padding: 5px 9px; font-size: 12px; } }
+@media (max-width: 420px) { .top { gap: 6px; } .marca b { font-size: 16px; line-height: 1.15; white-space: normal; } .marca .logo { width: 40px; height: 40px; } .top .estado-pub { padding: 5px 9px; font-size: 12px; } }
 /* Junto a Ajustes el nombre no cabe: queda el logo y el texto para lectores de pantalla */
 @media (max-width: 480px) { .top:has(#abrir-ajustes) .marca b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 

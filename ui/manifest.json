@@ -1,6 +1,6 @@
 {
-  "name": "ModaStore",
-  "short_name": "ModaStore",
+  "name": "ModaTexStore",
+  "short_name": "ModaTexStore",
   "description": "Toma fotos de tus prendas y envíalas a tu cola de Marketplace.",
   "lang": "es-PE",
   "start_url": "/",
