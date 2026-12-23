@@ -62,6 +62,7 @@ function pintarLista() {
   const cantidad = `${lista.length} ${lista.length === 1 ? "prenda" : "prendas"}`;
   if ($("cantidad").textContent !== cantidad) $("cantidad").textContent = cantidad;
   $("limpiar").hidden = !$("buscar").value && !$("tipo").value && !$("talla").value;
+  $("pdf").hidden = !st.cargado || !lista.length;
   $("vacio").hidden = !st.cargado || !!lista.length;
   $("vacio").textContent = st.prendas.length
     ? "No encontramos prendas con esos filtros."
@@ -74,6 +75,53 @@ function pintarLista() {
   st.grid = contenido;
   $("cuadricula").innerHTML = contenido;
   if (foco) enfocarLista(foco);
+}
+
+function hayFiltros() {
+  return Boolean($("buscar").value.trim() || $("tipo").value || $("talla").value);
+}
+
+async function descargarCatalogo() {
+  const boton = $("pdf");
+  const lista = filtradas();
+  if (boton.disabled || !st.cargado || !lista.length) return;
+  const texto = boton.querySelector("span");
+  const ruta = "/api/catalogo.pdf";
+  const consulta = hayFiltros() ? "?" + new URLSearchParams({ ids: lista.map(p => p.id).join(",") }) : "";
+  const error = "No se pudo generar el catálogo. Inténtalo de nuevo.";
+  boton.disabled = true;
+  boton.setAttribute("aria-busy", "true");
+  texto.textContent = "Generando…";
+  try {
+    const resp = await fetch(ruta + consulta, { cache: "no-store" });
+    if (!resp.ok) {
+      const datos = await resp.json().catch(() => null);
+      toast(datos?.error || error);
+      return;
+    }
+    const archivo = await resp.blob();
+    const nombre = /filename="?([a-z0-9-]+\.pdf)"?/i.exec(resp.headers.get("Content-Disposition") || "");
+    const url = URL.createObjectURL(archivo);
+    const enlace = document.createElement("a");
+    enlace.href = url;
+    enlace.download = nombre?.[1] || "catalogo.pdf";
+    document.body.append(enlace);
+    try {
+      enlace.click();
+    } finally {
+      enlace.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    const omitidas = Number(resp.headers.get("X-Omitidas"));
+    toast(omitidas > 1 ? `Catálogo listo. ${omitidas} prendas sin foto adecuada no se incluyeron.`
+      : omitidas === 1 ? "Catálogo listo. 1 prenda sin foto adecuada no se incluyó." : "Catálogo listo");
+  } catch {
+    toast(error);
+  } finally {
+    texto.textContent = "Catálogo PDF";
+    boton.removeAttribute("aria-busy");
+    boton.disabled = false;
+  }
 }
 
 function pintarCatalogo() {
@@ -420,6 +468,7 @@ $("limpiar").onclick = () => {
   $("buscar").focus();
 };
 $("volver").onclick = volver;
+$("pdf").onclick = descargarCatalogo;
 $("reintentar").onclick = cargar;
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { cargar(); mantenerPantalla(); }
@@ -431,5 +480,5 @@ $("cantidad").textContent = "Cargando prendas…";
 cargar();
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js?v=20261222vender1").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js?v=20261222catalogo1").catch(() => {}));
 }

@@ -12,7 +12,7 @@ RAIZ = AQUI.parent
 SALIDA = AQUI / "publica"
 CODIGO = ["app.py", "almacen.py", "nube.py", "ia.py", "fichas_ui.py", "fotos.py", "limpiar_metadata.py", "ficha.py",
           "precios.py", "mercado.py", "mensajes.py", "tiendas.py", "monitor_sesion.py", "importar_drive.py", "revision_precio.py",
-          "catalogo.py"]
+          "catalogo.py", "catalogo_pdf.py"]
 UI = [".html", ".css", ".js", ".svg", ".png", ".json"]
 
 SALIDA.mkdir(exist_ok=True)
@@ -25,6 +25,10 @@ for nombre in CODIGO:
 for f in (RAIZ / "ui").iterdir():
     if f.is_file() and f.suffix in UI and ".bak" not in f.name:
         shutil.copy2(f, SALIDA / "ui" / f.name)
+fuentes = SALIDA / "ui" / "fuentes"
+fuentes.mkdir()
+for nombre in ("Archivo.ttf", "OFL.txt"):
+    shutil.copy2(RAIZ / "ui" / "fuentes" / nombre, fuentes / nombre)
 # El PWA debe tener el service worker en la raíz del paquete: app.py lo sirve
 # desde /service-worker.js y ahí se versiona la caché de los recursos visibles.
 shutil.copy2(RAIZ / "ui" / "service-worker.js", SALIDA / "service-worker.js")

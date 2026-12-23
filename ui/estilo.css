@@ -624,6 +624,10 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 .vd-cabecera h1 { font-size: 23px; }
 .vd-cabecera p { color: var(--text-2); font-size: 13px; }
 .vd-cabecera .temas-panel { left: auto; right: 0; }
+@media (max-width: 440px) {
+  .vd-cabecera { flex-wrap: wrap; }
+  #vd-pdf { order: 1; flex: 0 0 100%; }
+}
 .vd-contenido { max-width: 1240px; margin: auto; padding: 14px 12px 32px; }
 .vd-filtros { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
 .vd-buscar, .vd-filtros > button { grid-column: 1 / -1; }

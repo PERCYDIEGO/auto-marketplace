@@ -87,10 +87,10 @@ class FichaTests(unittest.TestCase):
         self.assertLessEqual(len(f["etiquetas"]), ficha.ETIQUETAS_MAX)
 
 
-def _jpeg() -> bytes:
+def _jpeg(tamano=(40, 30)) -> bytes:
     from PIL import Image
     b = io.BytesIO()
-    Image.new("RGB", (40, 30), (200, 30, 30)).save(b, "JPEG")
+    Image.new("RGB", tamano, (200, 30, 30)).save(b, "JPEG")
     return b.getvalue()
 
 
@@ -346,6 +346,56 @@ class ApiTests(unittest.TestCase):
         almacen.actualizar(pid, lambda x: x.update(vendido=viejo))
         self.assertEqual(self.c.get("/api/catalogo").get_json()["vendidas"], [])
 
+    def _prenda_pdf(self, tamano=(300, 400), estado="publicado"):
+        f = ficha.generar("vestido negro talla M nuevo a 100 soles")
+        d = almacen.crear("Vestido negro", f, [("01.jpg", _jpeg(tamano))])
+        return almacen.poner_estado(d["id"], estado)
+
+    def test_catalogo_pdf_portada_y_dos_paginas_de_prendas(self):
+        for _ in range(5):
+            self._prenda_pdf()
+        cfg = {"marca": "ModaStore", "vendedor": {"whatsapp": "", "zona": "Lima"}}
+        with mock.patch.object(almacen, "config", return_value=cfg):
+            with self.c.get("/api/catalogo.pdf") as r:
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.mimetype, "application/pdf")
+                self.assertEqual(r.headers["Content-Disposition"], "attachment; filename=catalogo-modastore.pdf")
+                self.assertEqual(r.headers["Cache-Control"], "no-store")
+                self.assertEqual(r.headers["X-Omitidas"], "0")
+                self.assertTrue(r.data.startswith(b"%PDF"))
+                self.assertEqual(len(re.findall(rb"/Type\s+/Page\b", r.data)), 3)
+
+    def test_catalogo_pdf_ids_excluye_borradores_y_vendidas(self):
+        borrador = self._prenda_pdf(estado="borrador")
+        vendida = self._prenda_pdf(estado="vendido")
+        self._prenda_pdf()
+        r = self.c.get("/api/catalogo.pdf", query_string={"ids": f"{borrador['id']},{vendida['id']}"})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.get_json(), {"ok": False, "error": "No hay prendas con foto para el catálogo."})
+
+    def test_catalogo_pdf_omite_foto_pequena(self):
+        pequena = self._prenda_pdf((100, 100))
+        self._prenda_pdf()
+        with self.c.get("/api/catalogo.pdf") as r:
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.headers["X-Omitidas"], "1")
+        r = self.c.get("/api/catalogo.pdf", query_string={"ids": pequena["id"]})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.get_json(), {"ok": False, "error": "No hay prendas con foto para el catálogo."})
+
+    def test_catalogo_pdf_permite_descargar_a_vendedora(self):
+        self._prenda_pdf()
+        vendedora = "identidad-v"
+        with mock.patch.object(self.app.nube, "remoto", return_value=True), \
+                mock.patch.object(self.app, "CORREOS", set()), \
+                mock.patch.object(self.app, "VENDEDORAS", {vendedora}), \
+                mock.patch.dict(self.app.app.config, SECRET_KEY=os.urandom(16)):
+            with self.c.session_transaction() as sesion:
+                sesion["correo"] = vendedora
+            with self.c.get("/api/catalogo.pdf") as r:
+                self.assertEqual(r.status_code, 200)
+                self.assertTrue(r.data.startswith(b"%PDF"))
+
     def test_permisos_vendedora(self):
         import re
 
@@ -353,7 +403,7 @@ class ApiTests(unittest.TestCase):
         d = almacen.crear("Vestido Zara negro", f, [("01.jpg", _jpeg())])
         pid, foto = d["id"], d["fotos"][0]
         permitidas = {
-            "GET": {"/vender", "/api/catalogo", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
+            "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
                     "/manifest.json", "/service-worker.js", "/salir"},
             "POST": {"/api/catalogo/<pid>", "/salir"},
         }

@@ -332,7 +332,7 @@ $("a-cola").onclick = () => guardar(true);
 $("a-borrador").onclick = () => guardar(false);
 $("a-cancelar").onclick = limpiar;
 
-if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js?v=20261222vender1").catch(() => {}));
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js?v=20261222catalogo1").catch(() => {}));
 
 function editar(p) {
   limpiar();

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -23,6 +24,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, send_from
 
 import almacen
 import catalogo
+import catalogo_pdf
 import ia
 import fichas_ui
 import fotos as fotos_mod
@@ -68,7 +70,7 @@ VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").spl
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
 LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/manifest.json", "/service-worker.js")
 RUTAS_VENDEDORA = {
-    "GET": {"/vender", "/api/catalogo", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
+    "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
             "/manifest.json", "/service-worker.js", "/salir"},
     "POST": {"/api/catalogo/<pid>", "/salir"},
 }
@@ -626,6 +628,30 @@ def api_catalogo():
                     "vendidas": [catalogo.tarjeta(d) for d in prendas if catalogo.vendida_reciente(d)],
                     "rol": rol, "remoto": remoto})
     resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/api/catalogo.pdf")
+def api_catalogo_pdf():
+    seleccion = request.args.get("ids")
+    ids = {pid.strip() for pid in seleccion.split(",")} if seleccion is not None else None
+    prendas = [d for d in almacen.todas() if catalogo.vendible(d) and (ids is None or d["id"] in ids)]
+    cfg = almacen.config()
+    marca = str(cfg.get("marca") or "").strip()
+    vendedor = cfg.get("vendedor") or {}
+    contacto = " · ".join(filter(None, (str(vendedor.get(campo) or "").strip()
+                                        for campo in ("whatsapp", "zona"))))
+    try:
+        pdf, omitidas = catalogo_pdf.generar(prendas, marca, contacto)
+    except ValueError as e:
+        resp, codigo = _error(str(e), 422)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, codigo
+    marca_archivo = re.sub(r"[^a-z0-9]", "", marca.lower())
+    nombre = f"catalogo-{marca_archivo}.pdf" if marca_archivo else "catalogo.pdf"
+    resp = send_file(BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=nombre)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Omitidas"] = str(omitidas)
     return resp
 
 
