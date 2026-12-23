@@ -42,10 +42,12 @@ function dispositivoId() {
 async function api(url, cuerpo) {
   const op = cuerpo === undefined ? { cache: "no-store" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
-  const r = await fetch(url, op);
+  const r = await fetch(url, op).catch(() => {
+    throw Object.assign(new Error("Sin conexión. Revisa tu internet y vuelve a intentar."), { red: true });
+  });
   if (r.status === 401 && REMOTO) { location.href = "/entrar?vencio=1"; throw new Error("Tu sesión terminó."); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Revisa que el programa siga abierto.");
+  if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Vuelve a intentar.");
   return j;
 }
 function ocupado(btn, si) { if (!btn) return; btn.disabled = si; si ? btn.setAttribute("aria-busy", "true") : btn.removeAttribute("aria-busy"); }
@@ -72,6 +74,24 @@ const cuando = s => s ? new Date(s).toLocaleString("es-PE", { day: "numeric", mo
 const pendiente = p => p.estado === "por_quitar" || (p.estado === "publicado" && p.precio_pendiente);
 st.guardandoPrecio = new Set();
 st.borradores = {};  // lo que van escribiendo en las tarjetas «Por aprobar» (sobrevive al repintar)
+// El celular puede recargar la página sola: el filtro, la búsqueda y lo escrito se recuperan en esta pestaña.
+// No se guarda el tope (recargar con muchas fotos la volvería a tumbar) ni las confirmaciones de precio.
+const MEMORIA = "modastore-" + location.pathname;
+const NO_GUARDAR = ["speechOcupado", "speechError", "confirmacion", "estimado"];
+function recordar() {
+  if (!st.filtroElegido) return;
+  const { filtro, revision, q, valores, borradores } = st;
+  try { sessionStorage.setItem(MEMORIA, JSON.stringify({ filtro, revision, q, valores, borradores }, (k, v) => NO_GUARDAR.includes(k) ? undefined : v)); } catch { /* sin almacenamiento: sigue en memoria */ }
+}
+function recuperar() {
+  try {
+    const m = JSON.parse(sessionStorage.getItem(MEMORIA) || "null");
+    if (!m) return;
+    st.valores = m.valores || {}; st.borradores = m.borradores || {};
+    if (new URLSearchParams(location.search).has("foco") || !FILTROS.some(f => f[0] === m.filtro)) return;
+    st.filtro = m.filtro; st.revision = m.revision; st.q = $("buscar").value = m.q || ""; st.filtroElegido = true;
+  } catch { /* memoria dañada: se empieza de cero */ }
+}
 
 function resumen() {
   const pub = st.prendas.filter(p => p.estado === "publicado");
@@ -454,7 +474,8 @@ function memoriaFoco() {
   const a = document.activeElement, li = a?.closest?.("li[data-id]");
   const attrs = ["precio", "guardar", "usar", "vendida", "acc", "det", "aprobar", "apUsar"];
   let sel = null;
-  if (li && $("lista").contains(a)) {
+  if (a.dataset?.verMas !== undefined) sel = "[data-ver-mas]";
+  else if (li && $("lista").contains(a)) {
     const k = attrs.find(x => a.dataset?.[x] !== undefined);
     if (a.dataset?.fotoIndex !== undefined) sel = `li[data-id="${li.dataset.id}"] [data-foto-index="${a.dataset.fotoIndex}"]`;
     else if (a.id) sel = `#${CSS.escape(a.id)}`;
@@ -473,7 +494,7 @@ function memoriaFoco() {
   const abiertos = [...document.querySelectorAll("details[data-det][open]")].map(d => d.dataset.det);
   const descs = [...document.querySelectorAll("details[data-desc][open]")].map(d => d.dataset.desc);
   const speeches = [...document.querySelectorAll("details[data-speech-editor][open]")].map(d => d.dataset.speechEditor);
-  return { sel, li: li?.dataset.id, abiertos, descs, speeches };
+  return { sel, li: li?.dataset.id, abiertos, descs, speeches, cursor: a.matches?.("textarea, input:not([type=number])") ? [a.selectionStart, a.selectionEnd] : null };
 }
 function restaurarFoco(m) {
   for (const id of m.abiertos) { const d = document.querySelector(`details[data-det="${id}"]`); if (d) d.open = true; }
@@ -482,6 +503,25 @@ function restaurarFoco(m) {
   if (!m.sel) return;
   const el = document.querySelector(m.sel) || (m.li && document.querySelector(`li[data-id="${m.li}"]`));
   el?.focus({ preventScroll: true });
+  if (m.cursor && m.cursor[0] !== null && el?.matches("textarea, input")) el.setSelectionRange(...m.cursor);
+}
+// Las fotos ya vistas se reutilizan al repintar: no vuelven a quedar en gris ni se descargan otra vez.
+const claveFoto = i => [i.closest("li")?.dataset.id, i.className, i.parentElement.className, i.getAttribute("src")].join("|");
+function ponerLista(html) {
+  const vistas = new Map([...$("lista").querySelectorAll("img")].filter(i => i.complete && i.naturalWidth).map(i => [claveFoto(i), i]));
+  $("lista").innerHTML = html;
+  for (const img of $("lista").querySelectorAll("img")) {
+    const vista = vistas.get(claveFoto(img));
+    if (vista) { vista.alt = img.alt; img.replaceWith(vista); }
+  }
+}
+let relojAnuncio = 0;
+function anunciar(n) {
+  const clave = [st.filtro, st.revision, st.q].join("|");
+  if (clave === st.anunciado) return;
+  const primera = st.anunciado === undefined; st.anunciado = clave;
+  clearTimeout(relojAnuncio);
+  if (!primera) relojAnuncio = setTimeout(() => { $("inv-estado").textContent = n === 1 ? "1 prenda" : `${n} prendas`; }, 700);
 }
 
 const tieneFuentes = p => Boolean(p.revision_precio?.firma && !p.revision_precio.estimado);
@@ -530,6 +570,7 @@ function pintar() {
   st.aprobacionesVisibles = lista.filter(POR_APROBAR);
   const enlazada = st.focoInicialResuelto ? -1 : lista.findIndex(p => p.id === new URLSearchParams(location.search).get("foco"));
   st.tope = Math.max(st.tope || TANDA, enlazada + 1);
+  recordar(); anunciar(lista.length);
   const m = memoriaFoco();
   if (!lista.length) {
     const msg = q ? ["magnifying-glass", "No hay prendas con ese nombre", "Prueba con otra palabra."]
@@ -540,6 +581,8 @@ function pintar() {
       : st.filtro === "vendidas" ? ["hand-coins", "Aún no hay vendidas", "Cuando vendas una, márcala con «Vendida» y se quita de Marketplace."]
       : st.filtro === "aprobar" ? ["check-circle", PUBLICAR_PAGE ? "Todo confirmado" : (st.prendas.some(EN_TURNO) ? "Listo, revisaste todas" : "Nada por aprobar"),
           PUBLICAR_PAGE ? "No hay borradores esperando confirmación." : (st.prendas.some(EN_TURNO) ? "Las aprobadas suben solas a Marketplace. Míralas en «Por subir»." : "Cuando subas fotos nuevas a Drive (Prenda_número_precio) aparecen aquí para que las revises.")]
+      : st.filtro === "turno" ? ["check-circle", "Nada por subir", "Aprueba prendas en «Por aprobar» y aparecerán aquí."]
+      : st.filtro === "descartadas" ? ["package", "No hay descartadas", "Las prendas que descartes quedan aquí."]
       : ["package", "No hay prendas aquí", "Sube fotos a tu carpeta de Drive con el nombre Prenda_número_precio (ej. Prenda_12_90)."];
     $("lista").innerHTML = `<li class="vacio"><i class="ph ph-${msg[0]}" aria-hidden="true"></i><b>${msg[1]}</b><span>${msg[2]}</span></li>`;
     return;
@@ -547,8 +590,8 @@ function pintar() {
   // Por tandas: 67 fichas juntas eran ~240 MB de fotos y el navegador del celular se recargaba.
   // El data-id de «Ver más» es la ficha que sigue: así el foco pasa solo a ella.
   const resto = lista.length - st.tope;
-  $("lista").innerHTML = lista.slice(0, st.tope).map(fila).join("") + (resto > 0
-    ? `<li class="ver-mas" data-id="${esc(lista[st.tope].id)}"><button type="button" class="btn" data-ver-mas>Ver ${Math.min(TANDA, resto)} más (${resto === 1 ? "queda" : "quedan"} ${resto})</button></li>` : "");
+  ponerLista(lista.slice(0, st.tope).map(fila).join("") + (resto > 0
+    ? `<li class="ver-mas" data-id="${esc(lista[st.tope].id)}"><button type="button" class="btn" data-ver-mas>${resto === 1 ? "Ver la última" : resto <= TANDA ? `Ver las ${resto} que quedan` : `Ver ${TANDA} más (quedan ${resto})`}</button></li>` : ""));
   for (const [id, val] of Object.entries(st.valores)) {
     const inp = document.querySelector(`[data-precio="${id}"]`);
     if (inp) { inp.value = val; marcarCambio(inp); }
@@ -564,16 +607,18 @@ async function cargar(manual = false, mantenerId = null) {
     st.publicador = j.publicador;
     const e = $("estado-pub"); e.classList.toggle("activo", !!j.publicador);
     const apagada = !j.publicador && window.PC_APAGADA; if (apagada) e.classList.add("activo");
-    $("estado-txt").textContent = apagada ? "PC apagada" : !j.publicador ? "En espera" : j.publicador.modo === "precios" ? "Buscando precios…" : j.publicador.modo === "debate" ? `Debatiendo precios (${j.publicador.hechas || 0}/${j.publicador.total || 0})` : "Publicando ahora…";
+    $("estado-txt").textContent = apagada ? "PC apagada" : !j.publicador ? "En espera" : j.publicador.modo === "precios" ? "Buscando precios…" : j.publicador.modo === "debate" ? `Debatiendo precios (${j.publicador.hechas || 0}/${j.publicador.total || 0})` : "Publicando…";
     st.descuento = j.descuento ?? 10; st.sinMercado = j.sin_mercado || 0;
     st.drivePend = j.drive_pendientes || [];
     if (st.publicador?.modo === "precios") st.vioPrecios = true;
     if (st.vioPrecios && !st.publicador) { st.vioPrecios = false; st.pidioPrecios = 0; avisarPrecios(j.prendas); }
     if (st.pidioPrecios && Date.now() - st.pidioPrecios > 60000) st.pidioPrecios = 0;  // nunca arrancó
     const firma = JSON.stringify([j.prendas, j.publicador?.modo, j.publicador?.actual]);
-    const volvio = st.error; st.error = false;
+    const volvio = st.error || !!st.corte; st.error = false;
     st.prendas = j.prendas;
-    pintarMercado();
+    pintarMercado(); avisoCorte("");
+    // Nadie pierde el cursor: el repintado automático espera a que terminen de escribir.
+    if (!manual && document.activeElement?.matches?.("#lista input, #lista textarea")) return;
     if (firma === st.firma && !volvio && !manual) return; // nada cambió: no se repinta
     st.firma = firma;
     for (const [id, b] of Object.entries(st.borradores)) {
@@ -605,7 +650,12 @@ async function cargar(manual = false, mantenerId = null) {
   } catch (e) {
     if (carga !== cargaInventario) return;
     // Un corte de red no borra lo ya cargado: la lista y los filtros siguen sirviendo.
-    if (st.firma) { $("estado-txt").textContent = "Sin conexión"; return; }
+    if (st.firma) {
+      $("estado-pub").classList.remove("activo");
+      $("estado-txt").textContent = e.red ? "Sin conexión" : "Sin actualizar";
+      avisoCorte(e.red ? "Sin conexión" : "No se pudo actualizar");
+      return;
+    }
     if (!st.error) {
       st.error = true;
       $("lista").innerHTML = `<li class="vacio"><i class="ph ph-plug" aria-hidden="true"></i><b>No pudimos abrir tu inventario</b>
@@ -615,6 +665,15 @@ async function cargar(manual = false, mantenerId = null) {
     }
   }
 }
+
+function avisoCorte(titulo) {
+  if (titulo === (st.corte || "")) return;
+  st.corte = titulo;
+  $("corte").innerHTML = titulo ? `<div class="aviso aviso-warn"><i class="ph ph-warning" aria-hidden="true"></i><div><b>${titulo}</b><p>Ves lo último que se cargó.</p></div>
+    <button type="button" class="btn btn-sm">Reintentar</button></div>` : "";
+}
+$("corte").onclick = e => { if (e.target.closest("button")) cargar(); };
+addEventListener("online", () => cargar());
 
 /* ---------- precio ---------- */
 function marcarCambio(inp) {
@@ -824,12 +883,13 @@ $("lista").addEventListener("click", async e => {
 async function accion(id, acc) {
   const siguiente = document.querySelector(`li[data-id="${id}"]`)?.nextElementSibling?.dataset.id;
   const j = await api(`/api/inventario/${id}`, { accion: acc });
+  const borrador = st.borradores[id];
   if (acc === "descartar" || acc === "desaprobar") delete st.borradores[id];
   const msg = { publicar: "Lista: sube a Marketplace en unos minutos.", republicar: "Lista: vuelve a subir a Marketplace en unos minutos.",
     desaprobar: "Volvió a «Por aprobar».", descartar: "Descartada. No se publica y Drive no la vuelve a traer.",
     ya_publicada: "Quedó marcada como publicada.", es_otra: j.prenda.estado === "en_cola" ? "Volvió a la cola de publicación." : "Volvió a «Por aprobar».",
     deshacer: j.prenda.estado === "publicado" ? "Listo, sigue en Marketplace." : "Listo, la recuperaste." }[acc];
-  toast(msg, "check-circle", acc === "descartar" ? { texto: "Deshacer", fn: () => accion(id, "deshacer").catch(err => toast(err.message, "warning")) } : null);
+  toast(msg, "check-circle", acc === "descartar" ? { texto: "Deshacer", fn: () => (borrador && (st.borradores[id] = borrador), accion(id, "deshacer")).catch(err => toast(err.message, "warning")) } : null);
   await cargar(true);
   if (acc === "descartar" || acc === "ya_publicada" || (acc === "es_otra" && j.prenda.estado === "en_cola")) enfocarTarjeta(siguiente);
 }
@@ -948,7 +1008,11 @@ $("aplicar").onclick = async () => {
   finally { ocupado(b, false); setTimeout(() => cargar(true), 1500); }
 };
 $("filtros").onclick = e => { const b = e.target.closest("button"); if (b) { st.filtro = b.dataset.f; st.tope = TANDA; pintar(); } };
-$("lista").addEventListener("click", e => { if (e.target.closest("[data-ver-mas]")) { st.tope += TANDA; pintar(); } });
+$("lista").addEventListener("click", e => { const b = e.target.closest("[data-ver-mas]"); if (!b) return;
+  const sigue = b.closest("li").dataset.id;
+  st.tope += TANDA; pintar();
+  document.querySelector(`li[data-id="${sigue}"]`)?.focus({ preventScroll: true });
+});
 $("buscar").oninput = e => {
   st.q = e.target.value; st.tope = TANDA;
   if (PUBLICAR_PAGE && st.q.trim()) st.revision = "todas";
@@ -972,8 +1036,11 @@ if (PUBLICAR_PAGE) {
   document.querySelector('.nav a[href="/publicar"]')?.setAttribute("aria-current", "page");
 }
 
+recuperar();
+addEventListener("pagehide", recordar);
+document.addEventListener("visibilitychange", () => { if (document.hidden) recordar(); });
+$("lista").addEventListener("input", recordar);
 cargar(true);
 setInterval(() => {
-  const escribiendo = document.activeElement?.matches?.("li.aprobar input, li.aprobar textarea, [data-speech-campo]");
-  if (!document.hidden && !Object.keys(st.valores).length && !st.guardandoPrecio.size && !escribiendo && !$("dlg-vendida").open) cargar();
+  if (!document.hidden && !st.guardandoPrecio.size && !$("dlg-vendida").open) cargar();
 }, 8000);

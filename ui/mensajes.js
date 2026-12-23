@@ -20,7 +20,7 @@ async function api(url, cuerpo) {
   const r = await fetch(url, op);
   if (r.status === 401 && REMOTO) { location.href = "/entrar?vencio=1"; throw new Error("Tu sesión terminó."); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Revisa que el programa siga abierto.");
+  if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Revisa tu conexión y vuelve a intentar.");
   return j;
 }
 const haceCuanto = s => {
@@ -155,7 +155,7 @@ function pintarEstado() {
   const e = st.estado, pub = st.publicador, revisando = pub?.modo === "mensajes";
   $("estado-pub").classList.toggle("activo", !!pub);
   const apagada = !pub && !revisando && window.PC_APAGADA; if (apagada) $("estado-pub").classList.add("activo");
-  $("estado-txt").textContent = apagada ? "PC apagada" : revisando ? "Revisando mensajes…" : pub ? "Publicando ahora…" : "En espera";
+  $("estado-txt").textContent = apagada ? "PC apagada" : revisando ? "Revisando mensajes…" : pub ? "Publicando…" : "En espera";
   $("revisado").textContent = revisando ? "Revisando tus mensajes…"
     : pub ? "El navegador está ocupado publicando: reviso los mensajes al terminar."
     : e.revisado ? `Revisado ${haceCuanto(e.revisado)} · se revisa solo cada ${st.cada} min` : "Aún no se revisó la bandeja.";
@@ -180,7 +180,7 @@ async function cargar(nueva = false) {
     document.title = (n ? `(${n}) ` : "") + "Mensajes · ModaStore";
     document.querySelectorAll("[data-nav-num]").forEach(b => { b.hidden = !n; b.textContent = n; b.setAttribute("aria-label", `${n} sin leer`); });
   } catch (e) {
-    if (!st.error) { st.error = true; $("revisado").textContent = "No pude conectar con el programa. Revisa que siga abierto."; }
+    if (!st.error) { st.error = true; $("revisado").textContent = "No se pudo actualizar. Revisa tu conexión."; }
   }
 }
 

@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
@@ -92,6 +92,10 @@ def _solo_local():
     Siempre: un POST tiene que venir de esta misma web (evita que otra página mande publicar)."""
     if nube.remoto():
         inicio = _inicio_sesion(session.get("correo"))
+        # Una renovación al día: quien la usa a diario no vuelve a ingresar, y las fotos conservan su caché.
+        hoy = date.today().isoformat()
+        if inicio != "/entrar" and request.path.startswith("/api/") and session.get("dia") != hoy:
+            session["dia"] = hoy
         if inicio == "/vender":
             ruta = request.url_rule.rule if request.url_rule else request.path
             if ruta not in RUTAS_VENDEDORA.get(request.method, ()):
