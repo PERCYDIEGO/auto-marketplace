@@ -94,19 +94,20 @@ def _solo_local():
     """En la PC: solo desde esta misma página. En Vercel: solo con sesión iniciada.
     Siempre: un POST tiene que venir de esta misma web (evita que otra página mande publicar)."""
     if nube.remoto():
-        inicio = _inicio_sesion(session.get("correo"))
         ruta = request.url_rule.rule if request.url_rule else request.path
-        publica = request.method in ("GET", "HEAD") and request.url_rule is not None and ruta in PUBLICAS
+        if request.method in ("GET", "HEAD") and request.url_rule is not None and ruta in PUBLICAS:
+            return None  # sin leer la sesión: agrega «Vary: Cookie» y Vercel no guarda la página
+        inicio = _inicio_sesion(session.get("correo"))
         # Una renovación al día: quien la usa a diario no vuelve a ingresar, y las fotos conservan su caché.
         hoy = almacen.ya().date().isoformat()
         if inicio != "/entrar" and request.path.startswith("/api/") and session.get("dia") != hoy:
             session["dia"] = hoy
-        if inicio == "/vender" and not publica:
+        if inicio == "/vender":
             if ruta not in RUTAS_VENDEDORA.get(request.method, ()):
                 if request.path.startswith("/api/") or request.method != "GET":
                     return _error("Tu cuenta solo puede usar Vender.", 403)
                 return redirect("/vender")
-        elif request.path not in LIBRES and inicio == "/entrar" and not publica:
+        elif request.path not in LIBRES and inicio == "/entrar":
             if request.path.startswith("/api/") or request.method != "GET":
                 if request.path != "/entrar":
                     return jsonify({"ok": False, "error": "Tu sesión venció: recarga la página y vuelve a entrar."}), 401

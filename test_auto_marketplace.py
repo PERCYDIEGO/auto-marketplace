@@ -1017,6 +1017,7 @@ class TiendaPublicaTests(unittest.TestCase):
         r = self.c.get("/tienda")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.headers["Cache-Control"], "public, max-age=0, s-maxage=60")
+        self.assertNotIn("Cookie", r.headers.get("Vary", ""))
         self.assertEqual(self.c.get("/").headers["Cache-Control"], "private, no-cache")
         self.assertEqual(self.c.get("/tienda/").status_code, 200)
         self.assertEqual(self.c.get("/?editar=abc").location, "/cargar?editar=abc")
