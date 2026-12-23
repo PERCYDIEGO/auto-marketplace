@@ -514,7 +514,7 @@ function pintarMonitor() {
   const cuentas = st.opciones?.monitor_cuentas || [];
   const sel = $("aj-monitor-cuenta");
   const configurada = st.opciones?.config?.monitor?.cuenta || "";
-  sel.replaceChildren(new Option("Automática (la que funcione en el Monitor)", ""));
+  sel.replaceChildren(new Option("Automática (la que funcione)", ""));
   for (const cuenta of cuentas) sel.add(new Option(cuenta.nombre || cuenta.id, cuenta.id));
   if (configurada && !cuentas.some(c => String(c.id) === configurada)) {
     const nombre = st.opciones?.monitor_estado?.nombre || configurada;
