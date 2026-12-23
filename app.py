@@ -93,7 +93,7 @@ def _solo_local():
     if nube.remoto():
         inicio = _inicio_sesion(session.get("correo"))
         # Una renovación al día: quien la usa a diario no vuelve a ingresar, y las fotos conservan su caché.
-        hoy = date.today().isoformat()
+        hoy = almacen.ya().date().isoformat()
         if inicio != "/entrar" and request.path.startswith("/api/") and session.get("dia") != hoy:
             session["dia"] = hoy
         if inicio == "/vender":
@@ -1155,7 +1155,7 @@ def _lanzar_mensajes() -> bool:
 def _quizas_revisar() -> None:
     """Mientras alguna página está abierta: revisa cada 10 min (en horario) y envía en cuanto hay respuestas."""
     import mensajes as msj
-    if msj.pendientes() or msj.toca_revisar(almacen.config()):
+    if msj.toca_enviar() or msj.toca_revisar(almacen.config()):
         _lanzar_mensajes()
 
 

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from io import BytesIO
 from pathlib import Path
 
@@ -103,7 +102,7 @@ def _portada(pagina: Image.Image, marca: str, contacto: str, cantidad: int, nuev
     dibujo.text((88, 250), _recortar(titulo, grande, ancho), "white", font=grande, anchor="lt")
     subtitulo = ("Catálogo " if marca else "") + ("de prendas nuevas" if nuevas else "de prendas")
     dibujo.text((88, 470), subtitulo, "white", font=_fuente(43, 500), anchor="lt")
-    hoy = date.today()
+    hoy = almacen.ya()
     prendas = "prenda" if cantidad == 1 else "prendas"
     rotulo = f"{MESES[hoy.month - 1]} de {hoy.year} · {cantidad} {prendas}"
     texto = _fuente(30, 400)

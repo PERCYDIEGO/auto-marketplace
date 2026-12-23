@@ -240,11 +240,13 @@ def calcular(muestras: list[dict], tipo: str, marca: str, descuento: float = 10,
 def vigente(d: dict) -> bool:
     """¿Ya tiene una búsqueda de mercado reciente (y para la misma prenda)?"""
     from datetime import datetime, timedelta
+
+    import almacen
     m = d.get("mercado") or {}
     if not m.get("fecha") or m.get("consulta") != consulta_de(d):
         return False
     try:
-        return datetime.fromisoformat(m["fecha"]) > datetime.now() - timedelta(days=VIGENCIA_DIAS)
+        return datetime.fromisoformat(m["fecha"]) > almacen.ya() - timedelta(days=VIGENCIA_DIAS)
     except ValueError:
         return False
 

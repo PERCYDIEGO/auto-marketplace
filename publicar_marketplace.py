@@ -263,6 +263,8 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
     try:
         with BotMarketplace(headless=True) as bot:
             filas = bot.bandeja()
+            if not filas and msj.conversaciones():  # antes había chats: la página no terminó de cargar
+                raise ErrorMarketplace("La bandeja de Facebook no cargó. Se vuelve a intentar en la próxima revisión.")
             for f in filas:
                 f["titulo"] = f["titulo"] or msj.titulo_conocido(f)
             claves, abiertas = set(), 0
@@ -296,7 +298,7 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                         continue
                     msj.actualizar_fila(f, orden)
                     claves.add(k)
-                msj.guardar_mensajes(k, msj.leer_etiquetas(etiquetas))
+                msj.guardar_lectura(f, k, etiquetas)
                 msj.confirmar_por_lectura(k)
                 bot.cerrar_chats()
                 time.sleep(random.uniform(1.5, 3))
@@ -312,13 +314,17 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                     log(f"   · {f['comprador']}: falta identificar otro chat con ese nombre. Se envía en la próxima revisión.")
                     continue
                 try:
-                    msj.guardar_mensajes(k, msj.leer_etiquetas(bot.abrir_chat(f)))
+                    msj.guardar_lectura(f, k, bot.abrir_chat(f))
                     msj.confirmar_por_lectura(k)
                 except ErrorMarketplace as exc:
                     log(f"   ✗ {f['comprador']}: {exc}")
+                    msj.anotar(k, f"No se pudo abrir el chat. Se reintenta solo. {exc}")
                     continue
                 # Se vuelve a leer la cola AHORA (pudiste cancelar mientras se abría el chat).
                 for x in msj.pendientes(k):
+                    if msj.respondida_aparte(x):
+                        msj.marcar(x["id"], "error", "Ya contestaste este chat desde Facebook. No se envió.")
+                        continue
                     if not msj.tomar(x["id"]):
                         continue  # cancelada o tomada por otro: no se envía
                     try:
@@ -326,8 +332,8 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                         msj.marcar(x["id"], "enviado")
                         enviados += 1
                         log(f"   ✓ Respuesta enviada a {f['comprador']}.")
-                    except ErrorSinConfirmar as exc:
-                        msj.marcar(x["id"], "sin_confirmar", msj.SIN_CONFIRMAR, veces_antes=exc.veces_antes)
+                    except ErrorSinConfirmar:
+                        msj.marcar(x["id"], "sin_confirmar", msj.SIN_CONFIRMAR)
                         log(f"   ? {f['comprador']}: Facebook no confirmó el envío.")
                     except ErrorMarketplace as exc:  # no se llegó a pulsar Enter: no salió
                         msj.marcar(x["id"], "error", str(exc))
@@ -338,11 +344,11 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                 msj.confirmar_por_lectura(k)
                 bot.cerrar_chats()
                 time.sleep(random.uniform(1.5, 3))
-            # Respuestas a conversaciones que ya no están en la bandeja.
+            # Conversaciones que esta vez no se vieron en la bandeja: siguen pendientes hasta que venzan.
             for x in msj.pendientes():
                 comprador = (msj.conversaciones().get(x["clave"]) or {}).get("comprador")
                 if x["clave"] not in claves and comprador not in sin_abrir:
-                    msj.marcar(x["id"], "error", "La conversación ya no aparece en la bandeja de Marketplace. No se envió.")
+                    msj.anotar(x["clave"], "No encontré este chat en la bandeja de Facebook. Se reintenta solo.")
         msj.guardar_estado(revisado=almacen.ahora(), error="")
         log(f"Mensajes: {len(filas)} conversación(es) revisadas, {enviados} respuesta(s) enviadas.")
     except ErrorSesion as exc:
@@ -351,6 +357,9 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
     except ErrorMarketplace as exc:
         msj.guardar_estado(revisado=almacen.ahora(), error=str(exc))
         log(f"✗ Mensajes: {exc}")
+    except Exception as exc:  # noqa: BLE001 - nube o navegador caídos: que se vea en la página, no solo en el registro
+        log(f"✗ Mensajes: {type(exc).__name__}: {exc}")
+        msj.guardar_estado(revisado=almacen.ahora(), error="La revisión se cortó. Se vuelve a intentar sola.")
     finally:
         estado(modo="mensajes", terminado=True, total=0, hechas=enviados)
     return 0
@@ -519,6 +528,9 @@ def main() -> int:
     if a.debate_precio:
         return debate_precio(a.ids) if not a.ids or almacen.ID_OK.fullmatch(a.ids) else 1
     reparar_trabadas()
+    if a.mensajes:
+        import mensajes as msj
+        msj.guardar_estado(empezo=almacen.ahora())  # lo que se escriba desde aquí pide otra vuelta (mensajes.toca_enviar)
     if not a.login:
         import cuenta_facebook
         motivo = cuenta_facebook.hipertex_ocupado()
@@ -527,8 +539,7 @@ def main() -> int:
             log(f"Hipertex está usando la cuenta de Facebook ({motivo}). Lo hago en la próxima vuelta.")
             estado(terminado=True, total=0, hechas=0, mensaje=f"esperando a Hipertex: {motivo}")
             if a.mensajes:
-                import mensajes as msj
-                msj.guardar_estado(error="")
+                msj.guardar_estado(error="Hipertex está usando la cuenta de Facebook. Lo intento de nuevo en unos minutos.")
             return 0
 
     if a.mensajes:

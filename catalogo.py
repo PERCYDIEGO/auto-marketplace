@@ -47,7 +47,7 @@ def vendida_reciente(d: dict) -> bool:
         vendido = datetime.fromisoformat(d.get("vendido"))
     except (TypeError, ValueError):
         return False
-    ahora = datetime.now(vendido.tzinfo)
+    ahora = datetime.now(vendido.tzinfo) if vendido.tzinfo else almacen.ya()
     return ahora - timedelta(hours=24) <= vendido <= ahora
 
 
