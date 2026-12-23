@@ -950,7 +950,7 @@ class AutomaticoTests(unittest.TestCase):
         import app
         with mock.patch.object(app.nube, "remoto", return_value=True):
             c = app.app.test_client()
-            for ruta in ("/ui/tema.js", "/ui/icon.svg", "/manifest.json", "/service-worker.js"):
+            for ruta in ("/ui/tema.js", "/ui/icon.svg", "/ui/licares.svg", "/ui/logo.svg", "/ui/icon-180.png", "/manifest.json", "/service-worker.js"):
                 r = c.get(ruta)
                 self.assertEqual(r.status_code, 200, ruta)
                 r.close()
