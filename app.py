@@ -18,7 +18,7 @@ import time
 from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlparse
 
 from flask import (Flask, abort, jsonify, redirect, render_template, request,
                    send_file, send_from_directory, session, url_for)
@@ -243,7 +243,7 @@ def _usuario_tiktok(valor) -> str:
 
 
 def _enlace_whatsapp(numero: str, mensaje: str) -> str:
-    return f"https://wa.me/{numero}?{urlencode({'text': mensaje})}"
+    return f"https://wa.me/{numero}?text={quote(mensaje, safe='')}"  # %20 y no "+": algunos celulares muestran el "+"
 
 
 def _contactos_tienda() -> tuple[str, str]:
