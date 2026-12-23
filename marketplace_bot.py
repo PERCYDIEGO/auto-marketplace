@@ -1,7 +1,6 @@
 """Llena y publica un artículo en Facebook Marketplace con Playwright.
 
-Usa el perfil que indique monitor-scraping (o el perfil local como compatibilidad cuando
-el monitor está desactivado): la primera vez se inicia sesión a mano y queda guardada.
+Usa el perfil administrado por el Monitor de scraping y respeta su turno de uso.
 Facebook cambia su página seguido,
 así que cada campo se busca por varios nombres (español e inglés) y, si algo no
 se encuentra, se guarda una captura en la carpeta de la prenda para revisarla.
@@ -11,8 +10,8 @@ from __future__ import annotations
 
 import random
 import re
-import sys
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,12 +25,6 @@ import almacen
 import monitor_sesion
 
 RAIZ = Path(__file__).resolve().parent
-HIPERTEX = RAIZ.parent / "hipertex"
-if str(HIPERTEX) not in sys.path:
-    sys.path.insert(0, str(HIPERTEX))
-from chrome_perfil import CACHE_MAX_BYTES, limpiar_cache, preparar_perfil
-
-PERFIL = RAIZ / "perfil_facebook"
 FB = "https://www.facebook.com/"
 CREAR = "https://www.facebook.com/marketplace/create/item"
 VENDIENDO = "https://www.facebook.com/marketplace/you/selling"
@@ -89,62 +82,52 @@ def _exigir_version(perfil: Path, ejecutable: Path) -> None:
 @dataclass
 class BotMarketplace:
     headless: bool = False
-    sesion: dict | None = None  # sesión de lectura del Monitor; None = la cuenta elegida en Ajustes
+    sesion: dict | None = None  # si se proporciona, el llamador ya tiene el turno
     _pw: object = field(default=None, repr=False)
     _ctx: object = field(default=None, repr=False)
     page: object = field(default=None, repr=False)
-    _perfil: Path = field(default=None, repr=False)
+    _recursos: ExitStack = field(init=False, repr=False)
 
     def __enter__(self) -> "BotMarketplace":
-        if self.sesion:
-            return self._abrir_lectura()
-        config = almacen.config()
-        ok, motivo = monitor_sesion.verificar(config)
-        if not ok:
-            raise ErrorSesion(motivo)
-        self._perfil = monitor_sesion.perfil(config)
-        preparar_perfil(self._perfil)
-        self._pw = sync_playwright().start()
-        opciones = dict(user_data_dir=str(self._perfil), headless=self.headless, locale="es-PE", viewport=None,
-                        args=["--disable-blink-features=AutomationControlled", "--start-maximized", f"--disk-cache-size={CACHE_MAX_BYTES}"],
-                        ignore_default_args=["--enable-automation"])
-        try:
-            # Chrome instalado (no el Chromium de Playwright): Facebook lo trata como navegador normal
-            # y el perfil es el mismo con el que se inicia sesión a mano (captcha incluido).
-            try:
-                self._ctx = self._pw.chromium.launch_persistent_context(channel="chrome", **opciones)
-            except PlaywrightError:
-                self._ctx = self._pw.chromium.launch_persistent_context(**opciones)
-        except PlaywrightError as exc:
-            self._pw.stop()
-            raise ErrorMarketplace("No se pudo abrir el navegador. ¿Ya hay otra ventana del publicador abierta? "
-                                   f"Ciérrala y vuelve a intentar. ({exc})") from exc
-        self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
-        self.page.set_default_timeout(20000)
-        return self
+        with ExitStack() as recursos:
+            if self.sesion is None:
+                sesion = monitor_sesion.sesion_publicar(almacen.config())
+                if sesion.get("motivo"):
+                    raise ErrorSesion(sesion["motivo"])
+                print(f"Cuenta de Facebook: {sesion['nombre']}")
+                print("Esperando turno para usar el perfil en el Monitor…")
+                try:
+                    recursos.enter_context(monitor_sesion.turno_perfil(sesion))
+                except TimeoutError as exc:
+                    raise ErrorMarketplace(str(exc)) from exc
+                self.sesion = sesion
+                recursos.callback(setattr, self, "sesion", None)
+            recursos.callback(self._cerrar_navegador)
+            self._abrir_lectura()
+            self._recursos = recursos.pop_all()
+            return self
 
-    def _abrir_lectura(self) -> "BotMarketplace":
+    def _abrir_lectura(self) -> None:
         """Mismo navegador que el lector del Monitor (Chromium de Playwright): otro más viejo dañaría el perfil."""
-        self._perfil = Path(self.sesion["perfil"])
+        perfil = Path(self.sesion["perfil"])
         directorio = self.sesion.get("perfil_directorio") or ""
-        self._pw = sync_playwright().start()
         try:
-            _exigir_version(self._perfil, Path(self._pw.chromium.executable_path))
+            self._pw = sync_playwright().start()
+            _exigir_version(perfil, Path(self._pw.chromium.executable_path))
             self._ctx = self._pw.chromium.launch_persistent_context(
-                user_data_dir=str(self._perfil), headless=self.headless, locale="es-PE", timezone_id="America/Lima",
+                user_data_dir=str(perfil), headless=self.headless, locale="es-PE", timezone_id="America/Lima",
                 viewport={"width": 1440, "height": 900}, accept_downloads=False,
                 args=["--disable-blink-features=AutomationControlled", "--disable-notifications", "--mute-audio"]
                 + ([f"--profile-directory={directorio}"] if directorio else []))
-        except (PlaywrightError, ErrorMarketplace) as exc:
-            self._pw.stop()
-            if isinstance(exc, ErrorMarketplace):
-                raise
+            self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+            self.page.set_default_timeout(20000)
+        except PlaywrightError as exc:
             raise ErrorMarketplace(f"No se pudo abrir la sesión del Monitor. ({exc})") from exc
-        self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
-        self.page.set_default_timeout(20000)
-        return self
 
     def __exit__(self, *exc):
+        return self._recursos.__exit__(*exc)
+
+    def _cerrar_navegador(self) -> None:
         try:
             if self._ctx is not None:
                 self._ctx.close()
@@ -153,9 +136,7 @@ class BotMarketplace:
         finally:
             if self._pw is not None:
                 self._pw.stop()
-            liberado = 0 if self.sesion else limpiar_cache(self._perfil or PERFIL)  # ese perfil lo cuida el Monitor
-            if liberado:
-                print(f"  [cache] {liberado / 1024 / 1024:.0f} MB liberados")
+            self._pw = self._ctx = self.page = None
 
     # ------------------------------------------------------------ sesión
     def bloqueo(self) -> str:

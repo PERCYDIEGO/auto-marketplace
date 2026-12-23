@@ -14,7 +14,6 @@ import time
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 RAIZ = Path(__file__).resolve().parent
@@ -39,12 +38,6 @@ def _registro(cid: str) -> dict:
         return {}
     return next((c for c in datos.get("cuentas", [])
                  if c.get("id") == cid or cid in (c.get("alias") or [])), {}) or {}
-
-
-def perfil(config: dict) -> Path:
-    """Ruta local del perfil administrado por el monitor, sin copiar cookies."""
-    cid = cuenta_id(config)
-    return _perfil_registrado(cid, _registro(cid)) or RAIZ / "perfil_facebook"
 
 
 def _perfil_registrado(cid: str, reg: dict) -> Path | None:
@@ -94,21 +87,50 @@ def cuentas(timeout: float = 5.0) -> list[dict]:
 
 
 def estado(config: dict, cuentas_monitor: list[dict] | None = None) -> dict:
+    monitor = (config or {}).get("monitor") or {}
+    if not monitor.get("activo"):
+        return {"activo": False, "cuenta": "", "disponible": False, "automatica": False,
+                "texto": "Selecciona una cuenta de Marketplace del Monitor en Ajustes"}
     cid = cuenta_id(config)
-    if not cid:
-        return {"activo": False, "cuenta": "", "disponible": False, "texto": "Selecciona una cuenta de Marketplace del Monitor en Ajustes"}
-    filas = {str(c.get("id")): c for c in (cuentas() if cuentas_monitor is None else cuentas_monitor)}
-    reg = _registro(cid)
-    canonical = str(reg.get("id") or cid)
-    c = filas.get(cid) or filas.get(canonical)
-    if not c:
-        return {"activo": True, "cuenta": cid, "disponible": False, "texto": "El monitor no responde o no conoce esta cuenta"}
+    filas = cuentas() if cuentas_monitor is None else cuentas_monitor
+    if cid:
+        reg = _registro(cid)
+        canonical = str(reg.get("id") or cid)
+        por_id = {str(c.get("id")): c for c in filas}
+        c = por_id.get(cid) or por_id.get(canonical)
+        if not c:
+            return {"activo": True, "cuenta": cid, "disponible": False, "automatica": False,
+                    "texto": "El monitor no responde o no conoce esta cuenta"}
+        return dict(_estado_cuenta(cid, c, reg), automatica=False)
+
+    disponibles = []
+    for c in filas:
+        if c.get("id"):
+            cid = str(c["id"])
+            e = _estado_cuenta(cid, c, _registro(cid))
+            if e["disponible"]:
+                disponibles.append((c, e))
+    for c, e in disponibles:
+        if (c.get("permisos") or {}).get("publicar") is True:
+            return dict(e, automatica=True, texto=f"Automática: usa {e['nombre']}")
+    if disponibles:
+        nombres = ", ".join(e["nombre"] for _, e in disponibles)
+        texto = (f"Funcionan ahora: {nombres}. Ninguna tiene permiso de publicar en el Monitor: "
+                 "actívalo allí o elige una en Ajustes.")
+    elif filas:
+        texto = "Ninguna cuenta de Facebook funciona ahora en el Monitor."
+    else:
+        texto = "El Monitor no responde o no tiene cuentas de Facebook."
+    return {"activo": True, "cuenta": "", "disponible": False, "automatica": True, "texto": texto}
+
+
+def _estado_cuenta(cid: str, c: dict, reg: dict) -> dict:
     dato_sesion = c.get("sesion")
     sesion = dato_sesion if isinstance(dato_sesion, dict) else {}
     texto_estado = " ".join(str(v or "") for v in (c.get("estado"), sesion.get("estado"))).casefold()
     texto_estado = "".join(t for t in unicodedata.normalize("NFD", texto_estado) if not unicodedata.combining(t))
     bloqueada = sesion.get("ocupada") is True or re.search(
-        r"\b(ocupad[ao]|descanso|captcha|bloquead[ao]|verificacion|leyendo|publicando|pausad[ao]|caid[ao]|error|falla|parcial|apagada|desconectad[ao])\b", texto_estado)
+        r"\b(ocupad[ao]|descanso|captcha|bloquead[ao]|verificacion|leyendo|publicando|pausad[ao]|caid[ao]|error|falla|apagada|desconectad[ao])\b", texto_estado)
     conectada = any(sesion.get(k) is True for k in ("conectada", "entra", "guardada")) or dato_sesion == "cargada"
     ruta = _perfil_registrado(cid, reg)
     try:
@@ -123,7 +145,7 @@ def estado(config: dict, cuentas_monitor: list[dict] | None = None) -> dict:
         texto = "No se encontró el perfil administrado para esta cuenta"
     else:
         texto = "Sesión disponible"
-    return {"activo": True, "cuenta": cid, "nombre": c.get("nombre"), "disponible": texto == "Sesión disponible", "texto": texto,
+    return {"activo": True, "cuenta": cid, "nombre": c.get("nombre") or cid, "disponible": texto == "Sesión disponible", "texto": texto,
             "estado_cuenta": c.get("estado", "")}
 
 
@@ -148,6 +170,24 @@ def sesion_precios(config: dict) -> dict:
         return {"motivo": "Falta «servicio_precios» en config.json: no se sabe qué sesión del Monitor busca precios."}
     try:
         return _reparto().sesion_de_servicio(servicio, 20)
+    except (ImportError, AttributeError, OSError, ValueError) as exc:
+        return {"motivo": f"No se pudo consultar el Monitor: {exc}"}
+
+
+def sesion_publicar(config: dict) -> dict:
+    e = estado(config)
+    if not e["disponible"]:
+        return {"motivo": e["texto"]}
+    cid = e["cuenta"]
+    try:
+        datos = _reparto().lector(cid, 20)
+        if datos is None:
+            return {"motivo": f"El Monitor no devolvió la cuenta de Facebook {cid}."}
+        perfil = str(datos.get("perfil") or "")
+        if not perfil or not Path(perfil).is_dir():
+            return {"motivo": f"No se encontró la carpeta del perfil de Facebook para {e['nombre']}."}
+        return {"cuenta": datos.get("cuenta") or cid, "nombre": datos.get("nombre") or e["nombre"],
+                "perfil": perfil, "perfil_directorio": str(datos.get("perfil_directorio") or ""), "motivo": ""}
     except (ImportError, AttributeError, OSError, ValueError) as exc:
         return {"motivo": f"No se pudo consultar el Monitor: {exc}"}
 

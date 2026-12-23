@@ -462,12 +462,14 @@ class ApiTests(unittest.TestCase):
             cuentas.return_value = []
             self.assertFalse(monitor_sesion.verificar(config)[0])
             self.assertFalse(monitor_sesion.verificar({})[0])
-            for estado in ("captcha", "descanso", "ocupada", "falla", "parcial", "apagada"):
+            for estado in ("captcha", "descanso", "ocupada", "falla", "apagada"):
                 cuentas.return_value = [{"id": "qa-market", "estado": estado, "sesion": "cargada"}]
                 self.assertFalse(monitor_sesion.verificar(config)[0], estado)
             cuentas.return_value = [{"id": "qa-market", "estado": "activa", "sesion": "no"}]
             self.assertFalse(monitor_sesion.verificar(config)[0])
             cuentas.return_value[0]["sesion"] = "cargada"
+            self.assertTrue(monitor_sesion.verificar(config)[0])
+            cuentas.return_value[0]["estado"] = "parcial"  # lee solo parte de sus grupos: la sesión sí sirve
             self.assertTrue(monitor_sesion.verificar(config)[0])
         with mock.patch.object(self.app, "_lanzar") as lanzar, mock.patch.object(self.app, "corriendo", return_value=None):
             self.assertEqual(self.c.post("/api/publicar", json={"marketplace": "otro"}).status_code, 400)
@@ -485,6 +487,18 @@ class ApiTests(unittest.TestCase):
             consultar.assert_not_called()
             self.assertEqual(self.c.get("/api/opciones").status_code, 200)
             consultar.assert_called_once()
+
+    def test_guardar_la_cuenta_no_borra_los_demas_ajustes(self):
+        previo = {"vendedor": {"nombre": "Ana", "whatsapp": "999", "zona": "Lima", "horario": "9 a 6"},
+                  "ubicacion_marketplace": "Lima", "pie": "Gracias", "incluir_whatsapp": True, "delivery": True,
+                  "mercado_libre": {"activo": True, "cookies": "c", "token": "t"},
+                  "monitor": {"activo": True, "cuenta": "qa-1", "servicio_precios": "s"}}
+        c = json.loads(json.dumps(previo))
+        with mock.patch.object(almacen, "guardar_config", side_effect=lambda cambio: (cambio(c), c)[1]):
+            r = self.c.post("/api/config", json={"monitor_activo": True, "monitor_cuenta": ""})
+        self.assertEqual(r.status_code, 200)
+        c.pop("ritmo")
+        self.assertEqual(c, {**previo, "monitor": {"activo": True, "cuenta": "", "servicio_precios": "s"}})
 
     def test_opciones_solo_cuentas_disponibles(self):
         monitor = self.app.monitor_sesion
@@ -760,6 +774,21 @@ class AutomaticoTests(unittest.TestCase):
             pm.ajustar(bot, [almacen.leer(a)], [])  # ya no hay otra publicada igual
             bot.quitar_publicacion.assert_called_once()
 
+    def test_ajustar_no_toca_prendas_de_otra_cuenta(self):
+        import publicar_marketplace as pm
+        f = {"titulo": "Vestido para mujer", "precio": 90, "descripcion": "Vestido"}
+        quitar, precio = (almacen.crear("Vestido", dict(f), [])["id"] for _ in range(2))
+        almacen.poner_estado(quitar, "por_quitar", cuenta_fb="qa-1")
+        almacen.poner_estado(precio, "publicado", cuenta_fb="qa-1", precio_pendiente=True)
+        bot = mock.Mock(sesion={"cuenta": "qa-2"})
+        pm.ajustar(bot, [almacen.leer(quitar)], [almacen.leer(precio)])
+        self.assertEqual(bot.mock_calls, [])
+        self.assertEqual(almacen.leer(quitar)["estado"], "por_quitar")
+        self.assertTrue(almacen.leer(precio)["precio_pendiente"])
+        for pid in (quitar, precio):
+            self.assertEqual(almacen.leer(pid)["detalle"], "Se publicó con otra cuenta de Facebook (qa-1); "
+                             "conéctala para quitarla o cambiar su precio.")
+
     def test_titulo_unico_al_aprobar(self):
         import app
         igual = "Vestido para mujer Zara · talla S"
@@ -792,6 +821,80 @@ class AutomaticoTests(unittest.TestCase):
             z.write(self.tmp / "f" / "prenda_1_100.jpg", "carpeta/prenda_1_100.jpg")
         self.assertEqual(self.auto.importar_drive_nuevos(), 1)
         self.assertEqual(self.auto.importar_drive_nuevos(), 0)
+
+
+class CuentaFacebookTests(unittest.TestCase):
+    def setUp(self):
+        import monitor_sesion
+        self.monitor = monitor_sesion
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        registro = mock.patch.object(monitor_sesion, "_registro", side_effect=lambda cid: {
+            "id": cid, "perfil": {"ruta": tmp.name},
+        })
+        registro.start()
+        self.addCleanup(registro.stop)
+        self.config = {"monitor": {"activo": True, "cuenta": ""}}
+
+    def test_automatica_elige_primera_disponible_con_permiso(self):
+        filas = [{"id": f"qa-{i}", "nombre": f"Cuenta {i}", "estado": estado, "sesion": "cargada",
+                  "permisos": {"publicar": permiso}}
+                 for i, (estado, permiso) in enumerate(
+                     [("caída", True), ("activa", 1), ("activa", True), ("activa", True)], 1)]
+        with mock.patch.object(self.monitor, "cuentas", return_value=filas) as consultar:
+            e = self.monitor.estado(self.config)
+        consultar.assert_called_once_with()
+        self.assertTrue(e["automatica"])
+        self.assertTrue(e["disponible"])
+        self.assertEqual((e["cuenta"], e["nombre"], e["texto"]), ("qa-3", "Cuenta 3", "Automática: usa Cuenta 3"))
+
+    def test_automatica_indica_cuales_funcionan_sin_permiso(self):
+        filas = [{"id": cid, "nombre": nombre, "sesion": "cargada"}
+                 for cid, nombre in (("qa-1", "Cuenta A"), ("qa-2", "Cuenta B"))]
+        e = self.monitor.estado(self.config, filas)
+        self.assertTrue(e["automatica"])
+        self.assertFalse(e["disponible"])
+        self.assertEqual(e["cuenta"], "")
+        self.assertEqual(e["texto"], "Funcionan ahora: Cuenta A, Cuenta B. Ninguna tiene permiso de publicar en el Monitor: "
+                         "actívalo allí o elige una en Ajustes.")
+
+    def test_automatica_sin_cuentas_o_con_todas_caidas(self):
+        e = self.monitor.estado(self.config, [])
+        self.assertTrue(e["automatica"])
+        self.assertFalse(e["disponible"])
+        self.assertEqual(e["texto"], "El Monitor no responde o no tiene cuentas de Facebook.")
+        e = self.monitor.estado(self.config, [{"id": "qa-1", "estado": "caída", "sesion": "cargada"}])
+        self.assertFalse(e["disponible"])
+        self.assertEqual(e["texto"], "Ninguna cuenta de Facebook funciona ahora en el Monitor.")
+
+    def test_manual_caida_no_cambia_de_cuenta(self):
+        self.config["monitor"]["cuenta"] = "qa-1"
+        filas = [{"id": "qa-1", "estado": "caída", "sesion": "cargada"},
+                 {"id": "qa-2", "sesion": "cargada", "permisos": {"publicar": True}}]
+        e = self.monitor.estado(self.config, filas)
+        self.assertFalse(e["automatica"])
+        self.assertFalse(e["disponible"])
+        self.assertEqual(e["cuenta"], "qa-1")
+
+    def test_bot_suelta_turno_si_falla_la_apertura(self):
+        from marketplace_bot import BotMarketplace, ErrorMarketplace
+
+        sesion = {"cuenta": "qa-1", "nombre": "Cuenta A", "perfil": "p", "perfil_directorio": "", "motivo": ""}
+        reparto = mock.Mock(tomar_perfil=mock.Mock(return_value=True))
+
+        def fallar_apertura():
+            reparto.tomar_perfil.assert_called_once_with("p", "")
+            raise ErrorMarketplace("No se pudo abrir")
+
+        with mock.patch.object(almacen, "config", return_value=self.config), \
+                mock.patch.object(self.monitor, "sesion_publicar", return_value=sesion), \
+                mock.patch.object(self.monitor, "_reparto", return_value=reparto), \
+                mock.patch.object(BotMarketplace, "_abrir_lectura", side_effect=fallar_apertura):
+            with self.assertRaisesRegex(ErrorMarketplace, "No se pudo abrir"):
+                with BotMarketplace():
+                    self.fail("no debía entrar")
+        reparto.soltar_perfil.assert_called_once_with("p", "")
+        reparto.retirar_pedido.assert_called_once_with("p", "")
 
 
 class SesionPreciosTests(unittest.TestCase):

@@ -902,7 +902,7 @@ def api_publicar():
         config_actual = almacen.config()
         if nube.remoto():
             pc = _pc()
-            ok = bool(pc.get("conectada") and pc.get("facebook") and monitor_sesion.cuenta_id(config_actual))
+            ok = bool(pc.get("conectada") and pc.get("facebook"))
             motivo = "La PC o la cuenta administrada por el Monitor no están disponibles."
         else:
             ok, motivo = monitor_sesion.verificar(config_actual)
@@ -986,9 +986,13 @@ def api_ml_verificar():
 
 @app.post("/api/config")
 def api_config():
-    cuerpo = request.get_json(silent=True) or {}
+    enviado = request.get_json(silent=True) or {}
+    cuerpo = enviado
 
     def cambio(c: dict) -> None:
+        # La pantalla puede enviar solo lo que cambió: lo que falta conserva su valor.
+        ml = c.get("mercado_libre") or {}
+        cuerpo = {**c, **{f"mercado_libre_{k}": ml.get(k) for k in ("activo", "cookies", "token")}, **enviado}
         v = cuerpo.get("vendedor") or {}
         c["vendedor"] = {
             "nombre": str(v.get("nombre") or "").strip()[:60],

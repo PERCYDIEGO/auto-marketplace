@@ -189,7 +189,20 @@ def titulo_repetido(p: dict) -> bool:
 
 def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> None:
     """Quita de Marketplace las vendidas y edita los precios cambiados. Un fallo no frena el resto."""
+    sesion = getattr(bot, "sesion", None)
+    cuenta_en_uso = sesion.get("cuenta") if isinstance(sesion, dict) else None
+
+    def otra_cuenta(p):
+        cid = p.get("cuenta_fb")
+        if not cid or not cuenta_en_uso or cid == cuenta_en_uso:
+            return False
+        detalle = (f"Se publicó con otra cuenta de Facebook ({cid}); conéctala para quitarla o cambiar su precio.")
+        almacen.actualizar(p["id"], lambda d: d.update(detalle=detalle))
+        return True
+
     for p in quitar:
+        if otra_cuenta(p):
+            continue
         f = p["ficha"]
         if titulo_repetido(p):
             almacen.poner_estado(p["id"], "vendido", "Vendida, pero no se pudo quitar sola: otra prenda publicada tiene el mismo "
@@ -210,6 +223,8 @@ def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> Non
             log(f"   ✗ {exc} Se reintenta en la próxima corrida.")
         time.sleep(random.uniform(10, 25))
     for p in precios:
+        if otra_cuenta(p):
+            continue
         f = p["ficha"]
         log(f"$ {f['titulo']}: actualizando precio a S/ {f['precio']}")
         try:
@@ -553,6 +568,8 @@ def main() -> int:
     ubicacion = cfg.get("ubicacion_marketplace") or ""
     try:
         with BotMarketplace() as bot:
+            sesion = getattr(bot, "sesion", None)
+            datos_cuenta = {"cuenta_fb": sesion["cuenta"]} if isinstance(sesion, dict) and "cuenta" in sesion else {}
             bot.abrir()
             ajustar(bot, quitar, precios)
             vistas = None if (a.revisar or not prendas) else bot.ya_publicadas()
@@ -564,7 +581,7 @@ def main() -> int:
                 pid, f = p["id"], p["ficha"]
                 if vistas and ya_esta(f.get("titulo", ""), vistas):
                     almacen.poner_estado(pid, "publicado", "ya estaba en Marketplace: no se sube de nuevo",
-                                         publicado=almacen.ahora())
+                                         publicado=almacen.ahora(), **datos_cuenta)
                     log(f"({n}/{total}) {f.get('titulo')}: ya estaba publicada, se salta.")
                     continue
                 errores = fichas.validar(f)
@@ -599,7 +616,8 @@ def main() -> int:
                     url = bot.publicar()
                     url = bot.enlace_de(f["titulo"]) or url
                     hechas += 1
-                    almacen.poner_estado(pid, "publicado", "publicado en Marketplace", publicado=almacen.ahora(), url=url)
+                    almacen.poner_estado(pid, "publicado", "publicado en Marketplace",
+                                         publicado=almacen.ahora(), url=url, **datos_cuenta)
                     log(f"   ✓ Publicado. ({hechas}/{total})")
                 except ErrorSesion as exc:
                     almacen.poner_estado(pid, "en_cola", str(exc))
