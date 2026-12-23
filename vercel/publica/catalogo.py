@@ -1,8 +1,10 @@
-"""Datos de las prendas que se muestran en Vender."""
+"""Datos de las prendas que se muestran en Vender y en la tienda pública."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 import almacen
 import precios
@@ -16,6 +18,16 @@ _MENCION_TALLA = re.compile(
 )
 _MONTO = r"\d+(?:[ .,]\d+)*"
 PRECIO_EN_TEXTO = re.compile(rf"\bS\s*/(?:\s*\.?\s*{_MONTO})?|{_MONTO}\s*soles\b|\bsoles\s*:?\s*{_MONTO}", re.I)
+_COLOR = re.compile(r"^[^\w\n]*color(?:es)?:[ \t]*([^\n]*)", re.I | re.M)
+_PLURALES = {
+    "Polo": "polos", "Bividi": "bividis", "Top": "tops", "Blusa": "blusas",
+    "Camisa": "camisas", "Cafarena": "cafarenas", "Polera": "poleras", "Chompa": "chompas",
+    "Casaca": "casacas", "Abrigo": "abrigos", "Chaleco": "chalecos",
+    "Jean": "jeans", "Pantalón": "pantalones", "Jogger": "joggers", "Buzo": "buzos",
+    "Short": "shorts", "Bermuda": "bermudas", "Falda": "faldas", "Vestido": "vestidos",
+    "Enterizo": "enterizos", "Legging": "leggings", "Pijama": "pijamas",
+    "Conjunto": "conjuntos", "Conjunto deportivo": "conjuntos deportivos",
+}
 
 
 def vendible(d: dict) -> bool:
@@ -47,7 +59,7 @@ def vendida_reciente(d: dict) -> bool:
         vendido = datetime.fromisoformat(d.get("vendido"))
     except (TypeError, ValueError):
         return False
-    ahora = datetime.now(vendido.tzinfo)
+    ahora = datetime.now(vendido.tzinfo) if vendido.tzinfo else almacen.ya()
     return ahora - timedelta(hours=24) <= vendido <= ahora
 
 
@@ -63,12 +75,16 @@ def talla(d: dict) -> str:
     return ""
 
 
+def _titulo_sin_talla_ni_precio(titulo: str) -> str:
+    titulo = re.sub(r"\s*·?\s*" + _MENCION_TALLA.pattern, " ", titulo, flags=re.I).strip(" ·,.-")
+    return " ".join(PRECIO_EN_TEXTO.sub("", titulo).split()).strip(" ·,.-") or "prenda"
+
+
 def partes_speech(d: dict) -> dict:
     if d.get("speech"):
         return d["speech"]
     f = d.get("ficha") or {}
-    titulo = re.sub(r"\s*·?\s*" + _MENCION_TALLA.pattern, " ", f.get("titulo") or "", flags=re.I).strip(" ·,.-")
-    titulo = " ".join(PRECIO_EN_TEXTO.sub("", titulo).split()).strip(" ·,.-") or "prenda"
+    titulo = _titulo_sin_talla_ni_precio(f.get("titulo") or "")
     _, _, femenina = _encontrar_prenda(_sin_tildes(titulo.lower()))
     articulo = "esta" if femenina else "este"
     gancho = f"Mira {articulo} {titulo[0].lower() + titulo[1:]}"
@@ -128,3 +144,68 @@ def tarjeta(d: dict) -> dict:
         "estado": "vendida" if estado in ("por_quitar", "vendido") else "disponible",
         "publicada": estado in ("publicado", "por_quitar"),
     }
+
+
+def publica(d: dict) -> bool:
+    return d.get("estado") == "publicado" and vendible(d) and not d.get("precio_pendiente") and bool(d.get("fotos"))
+
+
+def _url_marketplace(url: str) -> str:
+    if not isinstance(url, str) or re.search(r"[\s\\\x00-\x1f]", url):
+        return ""
+    try:
+        partes = urlsplit(url)
+        host = partes.hostname or ""
+    except ValueError:
+        return ""
+    if (partes.scheme == "https" and (host == "facebook.com" or host.endswith(".facebook.com"))
+            and partes.path.startswith("/marketplace/item/")):
+        return url
+    return ""
+
+
+def tarjeta_publica(d: dict) -> dict:
+    f = d.get("ficha") or {}
+    nombre = _titulo_sin_talla_ni_precio(f.get("titulo") or "")
+    nombre = re.sub(r"\s+para (?:mujer|hombre)\b", "", nombre, flags=re.I).strip(" ·,.-") or "prenda"
+    color = _COLOR.search(f.get("descripcion") or "")
+    color = color.group(1).strip() if color else ""
+    if color and " " not in nombre:  # varias se titulan solo «Vestido»: el color las distingue
+        nombre += f" color {color}"
+    medida = talla(d)
+    return {
+        "id": d["id"],
+        "nombre": (nombre[0].upper() + nombre[1:]).replace(" · ", ", "),
+        "precio": f["precio"],
+        "talla": "única" if medida == "Única" else medida,
+        "color": color,
+        "estado_prenda": f.get("estado") or "",
+        "tipo": precios.tipo_de(d),
+        "fotos": list(d.get("fotos") or []),
+        "url": _url_marketplace(d.get("url") or ""),
+    }
+
+
+def publicas(items) -> list[dict]:
+    recientes = sorted((d for d in items if publica(d)),
+                       key=lambda d: d.get("publicado") or d.get("creado") or "", reverse=True)
+    tarjetas = [tarjeta_publica(d) for d in recientes]
+    cantidades = Counter(t["tipo"] for t in tarjetas)
+    return sorted(tarjetas, key=lambda t: cantidades[t["tipo"]])
+
+
+def titular(tarjetas) -> str:
+    if not tarjetas:
+        return "Pronto habrá prendas nuevas"
+    grupos = Counter()
+    minimos = {}
+    for t in tarjetas:
+        grupo = _PLURALES.get(t["tipo"])
+        if grupo:
+            grupos[grupo] += 1
+            minimos[grupo] = min(minimos.get(grupo, t["precio"]), t["precio"])
+    if not grupos:
+        return f"Prendas desde S/ {min(t['precio'] for t in tarjetas)}"
+    grupos_ordenados = sorted(grupos, key=lambda g: (-grupos[g], minimos[g]))
+    texto = " y ".join(f"{grupo} desde S/ {minimos[grupo]}" for grupo in grupos_ordenados[:2])
+    return texto[0].upper() + texto[1:]

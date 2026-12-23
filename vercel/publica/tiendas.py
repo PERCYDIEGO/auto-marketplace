@@ -24,6 +24,7 @@ from ficha import _sin_tildes
 FALABELLA = "https://www.falabella.com.pe/falabella-pe/search?Ntt={q}"
 AGENTE = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 MIN_TIENDA = 3
+_NINOS_PACKS = re.compile(r"\b(nin[oa]s?|bebes?|infantil(?:es)?|junior|kids|packs?|lotes?|paquetes?|\d+ anos)\b")
 
 
 class ErrorTienda(RuntimeError):
@@ -77,8 +78,11 @@ def calcular(resultados: list[dict], palabra: str, marca: str) -> dict:
     """Precio nuevo en tienda de esa prenda y marca: {"n", "mediana", "min", "max", "muestras", "tienda"}. n=0 si no hay."""
     plano = lambda s: re.sub(r"[^a-z0-9]", "", _sin_tildes((s or "").lower()))  # noqa: E731
     raiz = palabra[:-1] if len(palabra) > 4 else palabra
-    usadas = [r for r in resultados
-              if marca and plano(marca) in plano(r["marca"]) and raiz in _sin_tildes(r["titulo"].lower())]
+    usadas = []
+    for r in resultados:
+        titulo = _sin_tildes(r["titulo"].lower())
+        if marca and plano(marca) in plano(r["marca"]) and raiz in titulo and not _NINOS_PACKS.search(titulo):
+            usadas.append(r)
     if len(usadas) < MIN_TIENDA:
         return {"n": len(usadas), "mediana": 0, "min": 0, "max": 0, "muestras": usadas[:5], "tienda": "Falabella"}
     usadas.sort(key=lambda r: r["precio"])

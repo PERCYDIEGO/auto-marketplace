@@ -15,14 +15,17 @@ import re
 import subprocess
 import sys
 import time
-from datetime import timedelta
+from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
-from flask import Flask, abort, jsonify, redirect, request, send_file, send_from_directory, session
+from flask import (Flask, abort, jsonify, redirect, render_template, request,
+                   send_file, send_from_directory, session, url_for)
 
 import almacen
 import catalogo
+import catalogo_pdf
 import ia
 import fichas_ui
 import fotos as fotos_mod
@@ -56,19 +59,23 @@ RAIZ = Path(__file__).resolve().parent
 MAX_FOTOS = 10
 MAX_BYTES = 15 * 1024 * 1024
 
-app = Flask(__name__, static_folder=None)
+app = Flask(__name__, static_folder=None, template_folder="ui")
 app.config["MAX_CONTENT_LENGTH"] = MAX_FOTOS * MAX_BYTES + 2 * 1024 * 1024
 app.json.ensure_ascii = False
 if nube.remoto():
     app.secret_key = os.environ["AM_SECRETO"]  # firma la cookie de sesión
     app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                      PERMANENT_SESSION_LIFETIME=timedelta(days=30))
+                      PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+                      # Renovar la cookie en cada respuesta (Vary: Cookie) anulaba la caché de las fotos.
+                      SESSION_REFRESH_EACH_REQUEST=False)
 CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(",") if c.strip()}
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
-LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/manifest.json", "/service-worker.js")
+LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/ui/licares.svg", "/ui/logo.svg", "/ui/icon-180.png", "/manifest.json", "/service-worker.js")
+LIBRES += ("/ui/tienda.css", "/ui/fuentes/Archivo.woff2")
+PUBLICAS = {"/", "/tienda", "/prenda/<pid>", "/tienda/foto/<pid>/<nombre>"}
 RUTAS_VENDEDORA = {
-    "GET": {"/vender", "/api/catalogo", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
+    "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
             "/manifest.json", "/service-worker.js", "/salir"},
     "POST": {"/api/catalogo/<pid>", "/salir"},
 }
@@ -87,9 +94,15 @@ def _solo_local():
     """En la PC: solo desde esta misma página. En Vercel: solo con sesión iniciada.
     Siempre: un POST tiene que venir de esta misma web (evita que otra página mande publicar)."""
     if nube.remoto():
+        ruta = request.url_rule.rule if request.url_rule else request.path
+        if request.method in ("GET", "HEAD") and request.url_rule is not None and ruta in PUBLICAS:
+            return None  # sin leer la sesión: agrega «Vary: Cookie» y Vercel no guarda la página
         inicio = _inicio_sesion(session.get("correo"))
+        # Una renovación al día: quien la usa a diario no vuelve a ingresar, y las fotos conservan su caché.
+        hoy = almacen.ya().date().isoformat()
+        if inicio != "/entrar" and request.path.startswith("/api/") and session.get("dia") != hoy:
+            session["dia"] = hoy
         if inicio == "/vender":
-            ruta = request.url_rule.rule if request.url_rule else request.path
             if ruta not in RUTAS_VENDEDORA.get(request.method, ()):
                 if request.path.startswith("/api/") or request.method != "GET":
                     return _error("Tu cuenta solo puede usar Vender.", 403)
@@ -126,7 +139,10 @@ def _solo_local():
 @app.route("/entrar", methods=["GET", "POST"])
 def entrar():
     if not nube.remoto():
-        return redirect("/")
+        return redirect("/cargar")
+    inicio_sesion = _inicio_sesion(session.get("correo"))
+    if request.method in ("GET", "HEAD") and inicio_sesion != "/entrar":
+        return redirect(inicio_sesion)
     error = info = correo = ""
     codigo = 200
     if request.method == "POST":
@@ -202,7 +218,121 @@ def _falta_aprobaciones(d: dict) -> str:
 # ------------------------------------------------------------------ páginas
 @app.get("/")
 def pagina():
+    if request.args.get("editar"):  # enlace del inventario anterior a /cargar
+        return redirect(url_for("cargar", editar=request.args["editar"]))
+    if nube.remoto():
+        inicio = _inicio_sesion(session.get("correo"))
+        if inicio != "/entrar":
+            return redirect(inicio)
+    resp = app.make_response(tienda())
+    resp.headers["Cache-Control"] = "private, no-cache"  # aquí la respuesta depende de la sesión
+    return resp
+
+
+@app.get("/cargar")
+def cargar():
     return send_from_directory(RAIZ / "ui", "index.html")
+
+
+def _usuario_tiktok(valor) -> str:
+    valor = str(valor or "").strip()
+    valor = re.sub(r"^(?:https?://)?(?:www\.|m\.)?tiktok\.com/", "", valor, flags=re.I)
+    if "://" in valor or "tiktok.com" in valor.lower():  # enlace corto de «Compartir»: no trae el usuario
+        return ""
+    usuario = re.split(r"[/?#]", valor, maxsplit=1)[0].lstrip("@")
+    return re.sub(r"[^A-Za-z0-9._]", "", usuario)[:24]
+
+
+def _enlace_whatsapp(numero: str, mensaje: str) -> str:
+    return f"https://wa.me/{numero}?text={quote(mensaje, safe='')}"  # %20 y no "+": algunos celulares muestran el "+"
+
+
+def _contactos_tienda() -> tuple[str, str]:
+    vendedor = almacen.config().get("vendedor") or {}
+    numero = re.sub(r"\D", "", str(vendedor.get("whatsapp") or ""))
+    if re.fullmatch(r"9[0-9]{8}", numero):
+        numero = "51" + numero
+    if not re.fullmatch(r"51[0-9]{9}", numero):
+        numero = ""
+    return numero, _usuario_tiktok(vendedor.get("tiktok"))
+
+
+def _contacto_prenda(prenda: dict, numero: str, tiktok: str) -> dict | None:
+    if numero:
+        enlace = url_for("prenda_publica", pid=prenda["id"], _external=True)
+        mensaje = f"Hola, me interesa: {prenda['nombre']}, S/ {prenda['precio']}. ¿Sigue disponible?{'' if prenda['talla'] else ' ¿Qué talla es?'} {enlace}"
+        return {"url": _enlace_whatsapp(numero, mensaje), "texto": "Preguntar",
+                "texto_ficha": "Preguntar por WhatsApp", "whatsapp": True}
+    if prenda["url"]:
+        return {"url": prenda["url"], "texto": "Ver en Marketplace",
+                "texto_ficha": "Preguntar en Marketplace", "whatsapp": False}
+    if tiktok:
+        return {"url": tiktok, "texto": "Ver TikTok", "texto_ficha": "Ver TikTok de la tienda",
+                "ayuda": "Envíanos el enlace de esta prenda por mensaje.", "whatsapp": False}
+    return None
+
+
+def _descripcion_prenda(p: dict) -> str:
+    medida = [f"talla {p['talla']}" if p["talla"] else "", f"color {p['color']}" if p["color"] else ""]
+    medida = ", ".join(filter(None, medida))
+    partes = [f"S/ {p['precio']}", medida[:1].upper() + medida[1:], p["estado_prenda"]]
+    return ". ".join(filter(None, partes)) + "."
+
+
+def _render_tienda(tarjetas=(), prenda=None, vendedor=("", ""), error="", estado=200, reintentar=""):
+    numero, usuario = vendedor
+    whatsapp = _enlace_whatsapp(numero, "Hola, vi su tienda ModaTexStore.") if numero else ""
+    tiktok = f"https://www.tiktok.com/@{usuario}" if usuario else ""
+    destacada = prenda or (tarjetas[0] if tarjetas else None)
+    imagen = (url_for("foto_publica", pid=destacada["id"], nombre=destacada["fotos"][0], _external=True)
+              if destacada else url_for("ui", archivo="icon-180.png", _external=True))
+    encabezado = error or (prenda["nombre"] if prenda else catalogo.titular(tarjetas))
+    introduccion = ("Elige una prenda y pregunta por ella. Te respondemos por WhatsApp." if whatsapp
+                    else "Elige una prenda y pregunta por ella antes de comprar.")
+    descripcion = error or (_descripcion_prenda(prenda) if prenda else introduccion)
+    canonica = (url_for("prenda_publica", pid=prenda["id"], _external=True) if prenda
+                else url_for("tienda", _external=True))
+    contactos = {t["id"]: _contacto_prenda(t, numero, tiktok) for t in ([prenda] if prenda else tarjetas)}
+    html = render_template("tienda.html", tarjetas=tarjetas, prenda=prenda, encabezado=encabezado,
+                           introduccion=introduccion, descripcion=descripcion, imagen=imagen, canonica=canonica,
+                           whatsapp=whatsapp, tiktok=tiktok, usuario_tiktok=usuario, contactos=contactos, error=error, reintentar=reintentar)
+    # El CDN de Vercel guarda 1 min lo que se ve bien: las visitas no leen Supabase cada vez.
+    cache = "public, max-age=0, s-maxage=60" if estado == 200 else "private, no-cache"
+    return html, estado, {"Cache-Control": cache}
+
+
+def _tienda_no_disponible():
+    return _render_tienda(error="No pudimos cargar las prendas. Vuelve a intentarlo en un momento.", estado=503,
+                          reintentar=request.path)
+
+
+@app.get("/tienda", strict_slashes=False)
+def tienda():
+    try:
+        # En Vercel, todas() guarda la lista 10 s; en la PC además migraría números, y una visita no debe escribir.
+        tarjetas = catalogo.publicas(almacen.todas() if nube.remoto() else almacen._todas())
+        return _render_tienda(tarjetas=tarjetas, vendedor=_contactos_tienda())
+    except nube.ErrorNube:
+        return _tienda_no_disponible()
+
+
+def _leer_prenda_publica(pid: str) -> dict:
+    if not almacen.ID_OK.fullmatch(pid):
+        return {}
+    datos = almacen.leer(pid) or {}
+    return datos if catalogo.publica(datos) else {}
+
+
+@app.get("/prenda/<pid>", strict_slashes=False)
+def prenda_publica(pid: str):
+    try:
+        datos = _leer_prenda_publica(pid)
+        vendedor = _contactos_tienda()
+        if not datos:
+            return _render_tienda(vendedor=vendedor, error="Esta prenda ya no está disponible", estado=404)
+        return _render_tienda(prenda=catalogo.tarjeta_publica(datos), vendedor=vendedor)
+    except nube.ErrorNube:
+        return _tienda_no_disponible()
 
 
 @app.get("/manifest.json")
@@ -245,26 +375,35 @@ def pagina_vender():
 
 @app.get("/ui/<path:archivo>")
 def ui(archivo: str):
-    if Path(archivo).suffix.lower() not in {".css", ".js", ".svg", ".png"}:
+    extension = Path(archivo).suffix.lower()
+    if extension not in {".css", ".js", ".svg", ".png", ".woff2"}:
         abort(404)
     resp = send_from_directory(RAIZ / "ui", archivo)
-    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Cache-Control"] = "public, max-age=31536000" if extension == ".woff2" else "no-cache"
     return resp
 
 
 @app.get("/foto/<pid>/<nombre>")
 def foto(pid: str, nombre: str):
+    ruta = _ruta_foto(pid, nombre)
+    if nube.remoto() and _inicio_sesion(session.get("correo")) == "/vender":
+        datos = almacen.leer(pid) or {}
+        if nombre not in (datos.get("fotos") or []) or not (catalogo.vendible(datos) or catalogo.vendida_reciente(datos)):
+            abort(404)
+    return _servir_foto(pid, nombre, ruta)
+
+
+def _ruta_foto(pid: str, nombre: str) -> Path:
     try:
         c = almacen.carpeta(pid)
     except ValueError:
         abort(404)
     if not re.fullmatch(r"[\w.-]+\.(jpg|jpeg|png)", nombre, re.I):
         abort(404)
-    if nube.remoto() and _inicio_sesion(session.get("correo")) == "/vender":
-        datos = almacen.leer(pid) or {}
-        if nombre not in (datos.get("fotos") or []) or not (catalogo.vendible(datos) or catalogo.vendida_reciente(datos)):
-            abort(404)
-    ruta = c / nombre
+    return c / nombre
+
+
+def _servir_foto(pid: str, nombre: str, ruta: Path, datos=None):
     # Si la foto ya está local, se sirve sin consultar Supabase (rápido).
     if ruta.is_file():
         return send_file(ruta, max_age=3600)
@@ -276,13 +415,29 @@ def foto(pid: str, nombre: str):
         r.headers["Cache-Control"] = "private, max-age=3000"
         return r
     # Si no está local y no es remoto, validar contra la ficha y bajarla.
-    datos = almacen.leer(pid) or {}
+    if datos is None:
+        datos = almacen.leer(pid) or {}
     if nombre not in (datos.get("fotos") or []) + ["error.png"]:
         abort(404)
     almacen.bajar_fotos(pid, [nombre])
     if not ruta.is_file():
         abort(404)
     return send_file(ruta, max_age=3600)
+
+
+@app.get("/tienda/foto/<pid>/<nombre>")
+def foto_publica(pid: str, nombre: str):
+    ruta = _ruta_foto(pid, nombre)
+    try:
+        datos = _leer_prenda_publica(pid)
+        if nombre not in (datos.get("fotos") or []):
+            abort(404)
+        resp = _servir_foto(pid, nombre, ruta, datos)
+    except nube.ErrorNube:
+        return _tienda_no_disponible()
+    # La suma queda bajo 1 h, que es lo que dura el enlace firmado de Supabase.
+    resp.headers["Cache-Control"] = "public, max-age=600, s-maxage=2400"
+    return resp
 
 
 @app.get("/captura-mercado/<nombre>")
@@ -485,6 +640,8 @@ def api_editar(pid: str):
                 x.setdefault("precios", []).append({"fecha": almacen.ahora(), "de": antes, "a": f["precio"], "fuente": "ficha"})
         d = almacen.actualizar(pid, cambio)
     elif accion == "cola":
+        if actual.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         errores = validar(actual.get("ficha") or {})
         if errores:
             return _error(" ".join(errores))
@@ -539,6 +696,8 @@ def api_inventario():
             debate = d.get("debate_precio") or {}
             if revision["firma"] and debate.get("firma") == revision["firma"]:
                 revision["debate"] = debate
+            elif debate:
+                revision["debate_viejo"] = debate
             r["revision_precio"] = revision
         salida.append(r)
     import mercado
@@ -593,8 +752,8 @@ def api_debate_precio(pid: str):
     if not d or d.get("estado") not in ("borrador", "error"):
         return _error("La prenda debe estar pendiente de aprobación.", 409)
     rev = fuentes(d)
-    if not rev["firma"] or rev["estimado"]:
-        return _error("Busca comparables vigentes antes de pedir el debate.", 409)
+    if not rev["puede_opinar"]:
+        return _error("Hacen falta 3 anuncios vigentes de Marketplace para pedir una opinión.", 409)
     if corriendo():
         return _error("Hay una revisión en curso. Espera a que termine.", 409)
     if not _lanzar(["--debate-precio", "--ids", pid]):
@@ -626,6 +785,30 @@ def api_catalogo():
                     "vendidas": [catalogo.tarjeta(d) for d in prendas if catalogo.vendida_reciente(d)],
                     "rol": rol, "remoto": remoto})
     resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/api/catalogo.pdf")
+def api_catalogo_pdf():
+    seleccion = request.args.get("ids")
+    ids = {pid.strip() for pid in seleccion.split(",")} if seleccion is not None else None
+    prendas = [d for d in almacen.todas() if catalogo.vendible(d) and (ids is None or d["id"] in ids)]
+    cfg = almacen.config()
+    marca = str(cfg.get("marca") or "").strip()
+    vendedor = cfg.get("vendedor") or {}
+    contacto = " · ".join(filter(None, (str(vendedor.get(campo) or "").strip()
+                                        for campo in ("whatsapp", "zona"))))
+    try:
+        pdf, omitidas = catalogo_pdf.generar(prendas, marca, contacto)
+    except ValueError as e:
+        resp, codigo = _error(str(e), 422)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, codigo
+    marca_archivo = re.sub(r"[^a-z0-9]", "", marca.lower())
+    nombre = f"catalogo-{marca_archivo}.pdf" if marca_archivo else "catalogo.pdf"
+    resp = send_file(BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=nombre)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Omitidas"] = str(omitidas)
     return resp
 
 
@@ -703,6 +886,8 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     """Valida y registra la aprobación dentro del candado de la ficha."""
     if d.get("estado") not in ("borrador", "error"):
         raise RechazoAprobacion("Esta prenda ya fue aprobada.")
+    if d.get("posible_duplicado"):
+        raise RechazoAprobacion("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
     v = cuerpo.get("precio")
     if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
         raise RechazoAprobacion("Escribe el precio en soles, solo números enteros.")
@@ -733,9 +918,9 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     rev = fuentes(d)
     firma = rev["firma"]
     if not firma:
-        raise RechazoAprobacion("Faltan fuentes vigentes para aprobar el precio. Busca anuncios comparables primero.", 409)
+        raise RechazoAprobacion("Busca anuncios vigentes antes de aprobar el precio.", 409)
     if firma != cuerpo.get("fuentes") or fuentes({**d, "ficha": f})["firma"] != firma:
-        raise RechazoAprobacion("Las fuentes o la prenda cambiaron. Vuelve a revisar los enlaces antes de aprobar.", 409)
+        raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
     actuales = almacen.aprobaciones(d, f)
     if any(str(x.get("dispositivo_id")) == dispositivo for x in actuales):
         raise RechazoAprobacion("Este celular ya aprobó esta prenda. Falta otro celular distinto.", 409)
@@ -785,6 +970,56 @@ def api_inventario_accion(pid: str):
         almacen.actualizar(pid, lambda x: x.update(descuento=n, precio_manual=False))
         precios.sincronizar()
         d = almacen.leer(pid)
+    elif accion == "costo":
+        v = cuerpo.get("costo")
+        if "costo" not in cuerpo or (v not in (None, "") and (type(v) is not int or not 0 <= v <= 99999)):
+            return _error("Escribe el costo en soles, solo números enteros (0 a 99 999), o déjalo vacío.")
+        if v in (None, ""):
+            d = almacen.actualizar(pid, lambda x: x.pop("costo", None))
+        else:
+            d = almacen.actualizar(pid, lambda x: x.update(costo=v))
+    elif accion == "marca":
+        import mercado
+        import precios
+        confirmada = cuerpo.get("confirmada")
+        if type(confirmada) is not bool:
+            return _error("Indica si confirmas la marca.")
+
+        def guardar_marca(actual):
+            if actual.get("estado") not in ("borrador", "error"):
+                raise RechazoAprobacion("La marca se confirma antes de aprobar.", 409)
+            marca = mercado.marca_de(actual)
+            if confirmada and marca:
+                actual["marca_confirmada"] = marca
+            else:
+                actual.pop("marca_confirmada", None)
+
+        try:
+            almacen.actualizar(pid, guardar_marca)
+        except RechazoAprobacion as exc:
+            return _error(str(exc), exc.codigo)
+        precios.sincronizar()
+        d = almacen.leer(pid)
+    elif accion in ("ya_publicada", "es_otra"):
+        def resolver_duplicado(actual):
+            duplicado = actual.pop("posible_duplicado", None)
+            if not duplicado:
+                raise RechazoAprobacion("Esta prenda no tiene un posible duplicado pendiente.", 409)
+            if accion == "ya_publicada":
+                if "cuenta_fb" in duplicado:
+                    actual["cuenta_fb"] = duplicado["cuenta_fb"]
+                almacen.cambiar_estado(actual, "publicado", "Confirmada en Marketplace", publicado=almacen.ahora())
+            else:
+                actual["duplicado_descartado"] = duplicado["titulo"]
+                if almacen.puede_publicar(actual):
+                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por 2 celulares distintos")
+                else:
+                    almacen.cambiar_estado(actual, "borrador", "por aprobar")
+
+        try:
+            d = almacen.actualizar(pid, resolver_duplicado)
+        except RechazoAprobacion as exc:
+            return _error(str(exc), exc.codigo)
     elif accion == "precio":
         v = cuerpo.get("precio")
         if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
@@ -836,6 +1071,8 @@ def api_inventario_accion(pid: str):
         # Se guarda como descartada (no se borra) para que Drive no la vuelva a traer.
         d = almacen.poner_estado(pid, "descartado", "descartada", estado_previo=estado)
     elif accion == "publicar":
+        if d.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if estado not in ("borrador", "error"):
             return _error("Esta prenda ya está en la cola o publicada.")
         if not almacen.puede_publicar(d):
@@ -852,6 +1089,8 @@ def api_inventario_accion(pid: str):
         except RechazoAprobacion as exc:
             return _error(str(exc), exc.codigo)
     elif accion == "republicar":
+        if d.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if estado != "vendido":
             return _error("Solo las vendidas se pueden publicar de nuevo.")
         d = almacen.poner_estado(pid, "en_cola", "para publicar de nuevo", vendido=None, url="")
@@ -902,7 +1141,7 @@ def api_publicar():
         config_actual = almacen.config()
         if nube.remoto():
             pc = _pc()
-            ok = bool(pc.get("conectada") and pc.get("facebook") and monitor_sesion.cuenta_id(config_actual))
+            ok = bool(pc.get("conectada") and pc.get("facebook"))
             motivo = "La PC o la cuenta administrada por el Monitor no están disponibles."
         else:
             ok, motivo = monitor_sesion.verificar(config_actual)
@@ -941,6 +1180,8 @@ def api_publicar():
     if modo not in ("login", "revisar"):
         objetivos = ([almacen.leer(i) for i in ids] if ids
                      else [p for p in almacen.todas() if p.get("estado") == "en_cola"])
+        if any(p and p.get("posible_duplicado") for p in objetivos):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         bloqueadas = [p for p in objetivos if p and not almacen.puede_publicar(p)]
         if bloqueadas:
             for p in bloqueadas:
@@ -949,6 +1190,8 @@ def api_publicar():
             return _error("No se puede publicar: " + _falta_aprobaciones(bloqueadas[0]), 409)
     if modo == "revisar":
         prenda = almacen.leer(ids[0])
+        if prenda and prenda.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if not prenda or not almacen.puede_publicar(prenda):
             return _error("La revisión en Facebook requiere un precio con fuentes y dos aprobaciones.", 409)
     if not _lanzar(args, consola=True):
@@ -986,16 +1229,25 @@ def api_ml_verificar():
 
 @app.post("/api/config")
 def api_config():
-    cuerpo = request.get_json(silent=True) or {}
+    enviado = request.get_json(silent=True) or {}
+    cuerpo = enviado
 
     def cambio(c: dict) -> None:
+        # La pantalla puede enviar solo lo que cambió: lo que falta conserva su valor.
+        ml = c.get("mercado_libre") or {}
+        cuerpo = {**c, **{f"mercado_libre_{k}": ml.get(k) for k in ("activo", "cookies", "token")}, **enviado}
         v = cuerpo.get("vendedor") or {}
+        vendedor_anterior = c.get("vendedor") or {}
         c["vendedor"] = {
             "nombre": str(v.get("nombre") or "").strip()[:60],
             "whatsapp": re.sub(r"[^\d+ ]", "", str(v.get("whatsapp") or ""))[:16].strip(),
             "zona": str(v.get("zona") or "").strip()[:80],
             "horario": str(v.get("horario") or "").strip()[:80],
         }
+        if "tiktok" in (enviado.get("vendedor") or {}):
+            c["vendedor"]["tiktok"] = _usuario_tiktok(v["tiktok"])
+        elif "tiktok" in vendedor_anterior:
+            c["vendedor"]["tiktok"] = vendedor_anterior["tiktok"]
         c["ubicacion_marketplace"] = str(cuerpo.get("ubicacion_marketplace") or "").strip()[:80]
         if cuerpo.get("categoria_unisex") in CATEGORIAS:
             c["categoria_unisex"] = cuerpo["categoria_unisex"]
@@ -1020,6 +1272,9 @@ def api_config():
             "token": str(cuerpo.get("mercado_libre_token") or ""),
         }
 
+    tiktok = (enviado.get("vendedor") or {}).get("tiktok")
+    if tiktok and not _usuario_tiktok(tiktok):
+        return _error("Escribe tu usuario de TikTok, por ejemplo @modatex_store.")
     if "clave_ia" in cuerpo and nube.remoto() and str(cuerpo.get("clave_ia") or "").strip():
         return _error("La clave de IA se cambia desde la PC (no desde internet).")
     if "clave_ia" in cuerpo and not nube.remoto():
@@ -1055,7 +1310,7 @@ def _lanzar_mensajes() -> bool:
 def _quizas_revisar() -> None:
     """Mientras alguna página está abierta: revisa cada 10 min (en horario) y envía en cuanto hay respuestas."""
     import mensajes as msj
-    if msj.pendientes() or msj.toca_revisar(almacen.config()):
+    if msj.toca_enviar() or msj.toca_revisar(almacen.config()):
         _lanzar_mensajes()
 
 

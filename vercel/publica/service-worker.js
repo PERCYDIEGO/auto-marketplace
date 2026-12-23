@@ -1,10 +1,10 @@
-const CACHE = "auto-marketplace-shell-v9-vender";
-const VERSION = "20261222vender1";
-const SHELL = ["/", "/vender", `/ui/vender.js?v=${VERSION}`, `/ui/estilo.css?v=${VERSION}`, `/ui/app.js?v=${VERSION}`, `/ui/tema.js?v=${VERSION}`, "/manifest.json"];
+const CACHE = "auto-marketplace-shell-v18-modatexstore";
+const VERSION = "20261223modatexstore2";
+const SHELL = ["/cargar", "/vender", `/ui/vender.js?v=${VERSION}`, `/ui/estilo.css?v=${VERSION}`, `/ui/app.js?v=${VERSION}`, `/ui/tema.js?v=${VERSION}`, "/ui/licares.svg", "/ui/logo.svg", "/manifest.json"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => Promise.all(SHELL.map(async ruta => {
     const r = await fetch(ruta, { cache: "reload" });
-    // Una cuenta de ventas recibe un redirect en "/": no se guarda.
+    // Una cuenta de ventas recibe un redirect en "/cargar": no se guarda.
     if (r.ok && !r.redirected) await cache.put(ruta, r);
   }))).then(() => self.skipWaiting()));
 });
@@ -19,6 +19,7 @@ self.addEventListener("activate", event => {
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+  if (url.pathname === "/" || url.pathname === "/tienda" || url.pathname.startsWith("/prenda/") || url.pathname.startsWith("/tienda/foto/")) return;
   event.respondWith(fetch(event.request).then(response => {
     if (response.ok && !response.redirected && response.status !== 206) {
       const copy = response.clone();
@@ -29,7 +30,7 @@ self.addEventListener("fetch", event => {
     const cache = await caches.open(CACHE);
     const guardada = await cache.match(event.request);
     if (guardada) return guardada;
-    if (event.request.mode === "navigate") return (await cache.match(url.pathname === "/vender" ? "/vender" : "/")) || Response.error();
+    if (event.request.mode === "navigate") return (await cache.match(url.pathname === "/vender" ? "/vender" : "/cargar")) || Response.error();
     return Response.error();
   }));
 });
