@@ -73,7 +73,7 @@ h2 { font-size: clamp(26px, 3vw, 38px); }
 .pasos li b::before { content: counter(p) ". "; }
 .pie { background: #0E1430; color: var(--blanco); margin-top: 72px; }
 .pie .w { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; min-height: 96px; padding-block: 20px; }
-.pie a { min-height: 44px; display: inline-flex; align-items: center; }
+.pie a { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
 .pie .fir { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .pie .fir img { height: 44px; width: auto; }
 .pie.pie-tienda { margin-top: 0; }

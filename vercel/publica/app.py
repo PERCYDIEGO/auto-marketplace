@@ -72,7 +72,7 @@ CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(","
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
 LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/ui/licares.svg", "/ui/logo.svg", "/ui/icon-180.png", "/manifest.json", "/service-worker.js")
-LIBRES += ("/ui/tienda.css", "/ui/fuentes/Archivo.woff2")
+LIBRES += ("/ui/tienda.css", "/ui/whatsapp.svg", "/ui/fuentes/Archivo.woff2")
 PUBLICAS = {"/", "/tienda", "/prenda/<pid>", "/tienda/foto/<pid>/<nombre>"}
 RUTAS_VENDEDORA = {
     "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
@@ -295,7 +295,7 @@ def _render_tienda(tarjetas=(), prenda=None, vendedor=("", ""), error="", estado
     contactos = {t["id"]: _contacto_prenda(t, numero, tiktok) for t in ([prenda] if prenda else tarjetas)}
     html = render_template("tienda.html", tarjetas=tarjetas, prenda=prenda, encabezado=encabezado,
                            introduccion=introduccion, descripcion=descripcion, imagen=imagen, canonica=canonica,
-                           whatsapp=whatsapp, tiktok=tiktok, usuario_tiktok=usuario, contactos=contactos, error=error, reintentar=reintentar)
+                           whatsapp=whatsapp, celular=f"{numero[2:5]} {numero[5:8]} {numero[8:]}", tiktok=tiktok, usuario_tiktok=usuario, contactos=contactos, error=error, reintentar=reintentar)
     # El CDN de Vercel guarda 1 min lo que se ve bien: las visitas no leen Supabase cada vez.
     cache = "public, max-age=0, s-maxage=60" if estado == 200 else "private, no-cache"
     return html, estado, {"Cache-Control": cache}

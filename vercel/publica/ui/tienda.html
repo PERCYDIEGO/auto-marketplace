@@ -129,7 +129,7 @@
 </main>
 <footer class="pie{% if tarjetas %} pie-tienda{% endif %}">
   <div class="w">
-    {% if whatsapp %}<a href="{{ whatsapp }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>{% endif %}
+    {% if whatsapp %}<a href="{{ whatsapp }}" target="_blank" rel="noopener noreferrer"><img src="/ui/whatsapp.svg" alt="WhatsApp" width="24" height="24">{{ celular }}</a>{% endif %}
     {% if tiktok %}<a href="{{ tiktok }}" target="_blank" rel="noopener noreferrer">TikTok @{{ usuario_tiktok }}</a>{% endif %}
     <a href="{{ url_for('entrar') }}">Acceso del equipo</a>
     <span class="fir">Hecho por <img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></span>

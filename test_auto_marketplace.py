@@ -956,7 +956,7 @@ class AutomaticoTests(unittest.TestCase):
                 mock.patch.object(almacen, "config", return_value={}):
             c = app.app.test_client()
             for ruta in ("/", "/ui/tema.js", "/ui/icon.svg", "/ui/licares.svg", "/ui/logo.svg", "/ui/icon-180.png",
-                         "/manifest.json", "/service-worker.js", "/ui/tienda.css", "/ui/fuentes/Archivo.woff2"):
+                         "/manifest.json", "/service-worker.js", "/ui/tienda.css", "/ui/whatsapp.svg", "/ui/fuentes/Archivo.woff2"):
                 r = c.get(ruta)
                 self.assertEqual(r.status_code, 200, ruta)
                 r.close()
