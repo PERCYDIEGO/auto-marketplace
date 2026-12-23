@@ -16,7 +16,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import nube
@@ -41,8 +41,13 @@ EXT_FOTO = {".jpg", ".jpeg", ".png"}
 APROBACIONES_REQUERIDAS = 2
 
 
+def ya() -> datetime:
+    """Hora de Lima (sin zona, como todo lo guardado). Vercel corre en UTC y la PC en Lima: tienen que dar la misma."""
+    return datetime.now(timezone(timedelta(hours=-5))).replace(tzinfo=None)  # Perú no tiene horario de verano
+
+
 def ahora() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return ya().isoformat(timespec="seconds")
 
 
 def huella_ficha(ficha: dict) -> str:
@@ -234,6 +239,7 @@ def _invalidar_config() -> None:
 
 def guardar_config(cambio) -> dict:
     with candado(CONFIG):
+        _invalidar_config()  # sin la copia de 20 s: si no, se borra lo que acaba de guardar el otro equipo
         datos = config()
         cambio(datos)
         escribir_json(CONFIG, datos)
@@ -242,7 +248,7 @@ def guardar_config(cambio) -> dict:
 
 
 def nuevo_id() -> str:
-    return f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+    return f"{ya():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
 
 
 def _migrar_numeros() -> None:
@@ -540,7 +546,7 @@ def borrar(pid: str) -> None:
 
 
 def publicadas_hoy() -> int:
-    hoy = datetime.now().strftime("%Y-%m-%d")
+    hoy = ya().strftime("%Y-%m-%d")
     total = 0
     for d in todas():
         total += sum(1 for i in d.get("intentos") or [] if i.get("estado") == "publicado" and str(i.get("fecha", "")).startswith(hoy))
@@ -553,6 +559,9 @@ def fijar_precio(pid: str, nuevo: int, fuente: str = "inventario", **extra) -> d
     import re
 
     def cambio(x):
+        # La lista con la que se calculó la propuesta pudo quedar vieja: no pisa un precio a mano ni una prenda ya aprobada.
+        if fuente.startswith("propuesta-") and (x.get("precio_manual") or x.get("estado") not in ("borrador", "error")):
+            return
         f = x["ficha"]
         viejo = int(f.get("precio") or 0)
         if viejo == nuevo:

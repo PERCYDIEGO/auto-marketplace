@@ -232,6 +232,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   section.card:has(> #filtros) > #filtros { overflow-x: auto; flex-wrap: nowrap; padding-left: 16px; padding-right: 16px; scrollbar-width: thin; }
   section.card:has(> #filtros) > #filtros button { flex: 0 0 auto; }
 }
+@media (pointer: coarse) { .filtros button, section.card:has(> #filtros) > #filtros button { min-height: 44px; } }
 
 .lista { list-style: none; margin: 0; padding: 0; }
 .lista li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--border); }

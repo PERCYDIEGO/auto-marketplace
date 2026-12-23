@@ -136,6 +136,8 @@ function pintarFiltros() {
   // Se actualizan los botones existentes (no se reescriben) para no perder el foco.
   if (!$("filtros").children.length) {
     $("filtros").innerHTML = FILTROS.map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="false">${t}<span></span></button>`).join("");
+    // Filtro recuperado tras recargar: en celular puede quedar fuera de la franja.
+    setTimeout(() => $("filtros").querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "center" }));
   }
   for (const [k, , fn] of FILTROS) {
     const b = $("filtros").querySelector(`[data-f="${k}"]`), n = st.prendas.filter(fn).length;
@@ -672,7 +674,13 @@ function avisoCorte(titulo) {
   $("corte").innerHTML = titulo ? `<div class="aviso aviso-warn"><i class="ph ph-warning" aria-hidden="true"></i><div><b>${titulo}</b><p>Ves lo último que se cargó.</p></div>
     <button type="button" class="btn btn-sm">Reintentar</button></div>` : "";
 }
-$("corte").onclick = e => { if (e.target.closest("button")) cargar(); };
+$("corte").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  b.disabled = true; b.textContent = "Reintentando…";
+  await cargar();
+  if (st.corte && b.isConnected) { b.disabled = false; b.textContent = "Reintentar"; b.focus(); }
+  if (st.corte) toast(st.corte === "Sin conexión" ? "Sigue sin conexión." : "Todavía no se pudo actualizar.", "warning");
+};
 addEventListener("online", () => cargar());
 
 /* ---------- precio ---------- */

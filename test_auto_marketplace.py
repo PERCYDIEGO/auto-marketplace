@@ -13,6 +13,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")  # los importadores imprimen • y ✗
 import os
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -1518,7 +1519,12 @@ class MensajesTests(unittest.TestCase):
         self.m.marcar_vista(k)
         self.assertFalse(self.m.sin_leer(self.m.conversaciones()[k]))
         _, cambio = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido Zara", "vista": "Hola", "hora": "Jue"})
-        self.assertFalse(cambio)  # misma vista y hora: no hace falta abrir el chat
+        self.assertTrue(cambio)  # el chat aún no se leyó con esa vista: no se pierde el mensaje
+        fila = {"comprador": "Ana", "titulo": "Vestido Zara", "vista": "Hola", "hora": "Jue"}
+        self.m.guardar_lectura(fila, k, [])  # Facebook no cargó: sigue sin leerse
+        self.assertTrue(self.m.actualizar_fila(fila)[1])
+        self.m.guardar_lectura(fila, k, [self.etiqueta("Ana", "¿Precio?")])
+        self.assertFalse(self.m.actualizar_fila(fila)[1])  # misma vista y hora ya leídas: no hace falta abrirlo
 
     def test_cola_de_envio(self):
         k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido", "vista": "", "hora": ""})
@@ -1538,6 +1544,58 @@ class MensajesTests(unittest.TestCase):
         cola = self.m.salida(); cola[0]["creado"] = "2020-01-01T00:00:00"; almacen.escribir_json(self.m.SALIDA, cola)
         self.assertEqual(self.m.pendientes(), [])
         self.assertEqual(self.m.salida()[0]["estado"], "error")
+
+    def test_sin_confirmar_solo_pasa_a_enviado_si_aparece_uno_mas(self):
+        k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido", "vista": "", "hora": ""})
+        yo, ana = self.etiqueta("Tú", "Gracias"), self.etiqueta("Ana", "¿Precio?")
+        self.m.guardar_mensajes(k, self.m.leer_etiquetas([yo, ana]))
+        x = self.m.encolar(k, "Gracias")
+        self.assertEqual(self.m.tomar(x["id"])["veces_antes"], 1)
+        self.m.marcar(x["id"], "sin_confirmar")
+        self.m.confirmar_por_lectura(k)
+        self.assertEqual(self.m.salida()[0]["estado"], "sin_confirmar")
+        self.m.guardar_mensajes(k, self.m.leer_etiquetas([yo, ana, yo]))
+        self.m.confirmar_por_lectura(k)
+        self.assertEqual(self.m.salida()[0]["estado"], "enviado")
+
+    def test_no_envia_si_ya_contestaste_desde_facebook(self):
+        k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido", "vista": "", "hora": ""})
+        ana = self.etiqueta("Ana", "¿Precio?")
+        self.m.guardar_mensajes(k, self.m.leer_etiquetas([ana]))
+        uno, dos = self.m.encolar(k, "S/ 80"), self.m.encolar(k, "Entrego en  San Borja")
+        self.assertFalse(self.m.respondida_aparte(uno))
+        self.m.guardar_mensajes(k, self.m.leer_etiquetas([ana, self.etiqueta("Tú", "S/ 80")]))
+        self.assertFalse(self.m.respondida_aparte(dos))  # lo último es la otra respuesta de la página
+        self.m.guardar_mensajes(k, self.m.leer_etiquetas([ana, self.etiqueta("Tú", "S/ 80"), self.etiqueta("Tú", "Ya te lo separé")]))
+        self.assertTrue(self.m.respondida_aparte(dos))
+
+    def test_no_reintenta_sin_pausa(self):
+        k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido", "vista": "", "hora": ""})
+        self.assertFalse(self.m.toca_enviar())
+        self.m.encolar(k, "Hola")
+        self.assertTrue(self.m.toca_enviar())
+        self.m.guardar_estado(empezo=(almacen.ya() + timedelta(seconds=2)).isoformat(timespec="seconds"))
+        self.assertFalse(self.m.toca_enviar())  # la última vuelta ya la vio y no salió: espera
+        self.m.guardar_estado(empezo=(almacen.ya() - timedelta(minutes=11)).isoformat(timespec="seconds"))
+        self.assertTrue(self.m.toca_enviar())
+
+    def test_bandeja_vacia_o_chat_ausente_no_pierde_la_respuesta(self):
+        import publicar_marketplace as pub
+        k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido", "vista": "", "hora": ""})
+        self.m.encolar(k, "Hola")
+        bot = mock.MagicMock(); bot.__enter__.return_value = bot
+        with mock.patch.object(pub, "BotMarketplace", return_value=bot), mock.patch.object(pub, "estado"), \
+                mock.patch.object(pub, "log"), mock.patch.object(pub.time, "sleep"):
+            bot.bandeja.return_value = []
+            pub.revisar_mensajes()
+            self.assertEqual(self.m.salida()[0]["estado"], "pendiente")
+            self.assertIn("no cargó", self.m.estado()["error"])
+            bot.bandeja.return_value = [{"comprador": "Luz", "titulo": "Casaca", "vista": "Hola", "hora": "Jue"}]
+            bot.abrir_chat.return_value = [self.etiqueta("Luz", "Hola")]
+            pub.revisar_mensajes()
+        x = self.m.salida()[0]
+        self.assertEqual(x["estado"], "pendiente"); self.assertIn("No encontré", x["detalle"])
+        bot.enviar_en_chat.assert_not_called()
 
     def test_sugerida_segun_la_pregunta(self):
         prenda = {"estado": "publicado", "ficha": {"precio": 100, "datos": {"tallas": ["M"]}}}

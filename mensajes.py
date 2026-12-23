@@ -130,14 +130,21 @@ def actualizar_fila(fila: dict, orden: int = 0) -> tuple[str, bool]:
         c = todas.get(k) or {"comprador": fila["comprador"], "titulo": fila["titulo"], "mensajes": [], "creado": _ahora()}
         firma = _firma(fila)
         cambio = c.get("firma") != firma or not c.get("leido_en")
-        c.update(vista=fila.get("vista", ""), hora=fila.get("hora", ""), firma=firma, visto_en=_ahora(), orden=orden)
+        # La firma nueva se guarda al LEER el chat (guardar_mensajes): si no se llega a abrir, se reintenta en la próxima.
+        c.update(vista=fila.get("vista", ""), hora=fila.get("hora", ""), visto_en=_ahora(), orden=orden)
         todas[k] = c
         _guardar(CONVERSACIONES, todas)
     return k, cambio
 
 
-def guardar_mensajes(k: str, mensajes: list[dict]) -> None:
-    if not mensajes:
+def guardar_lectura(fila: dict, k: str, etiquetas: list[str]) -> None:
+    """Lo leído al abrir el chat de esa fila. Sin etiquetas (Facebook no cargó) no cuenta como leído."""
+    if etiquetas:
+        guardar_mensajes(k, leer_etiquetas(etiquetas), _firma(fila))
+
+
+def guardar_mensajes(k: str, mensajes: list[dict], firma: str = "") -> None:
+    if not mensajes and not firma:
         return
     with almacen.candado(CONVERSACIONES):
         todas = conversaciones()
@@ -152,8 +159,12 @@ def guardar_mensajes(k: str, mensajes: list[dict]) -> None:
             solape = next((n for n in range(min(len(antes), len(mensajes)), 0, -1)
                            if par(antes[-n:]) == par(mensajes[:n])), 0)
             mensajes = antes + mensajes[solape:]
+        if not mensajes:
+            mensajes = antes
         nuevos = len(mensajes) - len(antes)
         c["mensajes"] = mensajes[-200:]
+        if firma:
+            c["firma"] = firma
         c["leido_en"] = _ahora()
         if nuevos > 0 and not mensajes[-1]["yo"]:
             c["nuevo_en"] = _ahora()
@@ -184,9 +195,11 @@ def encolar(k: str, texto: str) -> dict:
     texto = re.sub(r"[ \t]+", " ", (texto or "").strip())[:MAX_TEXTO]
     if not texto:
         raise ValueError("Escribe la respuesta.")
-    if k not in conversaciones():
+    c = conversaciones().get(k)
+    if c is None:
         raise ValueError("No encuentro esa conversación.")
-    item = {"id": uuid.uuid4().hex[:10], "clave": k, "texto": texto, "estado": "pendiente", "creado": _ahora(), "detalle": ""}
+    item = {"id": uuid.uuid4().hex[:10], "clave": k, "texto": texto, "estado": "pendiente", "creado": _ahora(), "detalle": "",
+            "mios": sum(1 for m in c["mensajes"] if m["yo"]) if c.get("mensajes") else None}
     with almacen.candado(SALIDA):
         cola = salida()
         # La misma respuesta dos veces seguidas (doble toque, Ctrl+Enter repetido) se encola una sola vez.
@@ -219,6 +232,24 @@ def descartar(item_id: str) -> bool:
     return len(cola) < antes
 
 
+def _igual(a: str, b: str) -> bool:
+    return " ".join(a.split()) == " ".join(b.split())
+
+
+def _veces(k: str, texto: str) -> int:
+    """Cuántas veces está ese texto como tuyo en lo ya leído del chat."""
+    c = conversaciones().get(k) or {}
+    return sum(1 for m in c.get("mensajes") or [] if m["yo"] and _igual(m["texto"], texto))
+
+
+def respondida_aparte(x: dict) -> bool:
+    """Después de escribir esta respuesta en la página, ¿contestaste ese chat desde Facebook? (entonces no se manda)."""
+    m = (conversaciones().get(x["clave"]) or {}).get("mensajes") or []
+    if x.get("mios") is None or not m or not m[-1]["yo"] or sum(1 for y in m if y["yo"]) <= x["mios"]:
+        return False
+    return not any(y["clave"] == x["clave"] and y["id"] != x["id"] and _igual(y["texto"], m[-1]["texto"]) for y in salida())
+
+
 def tomar(item_id: str) -> dict | None:
     """El bot reserva la respuesta justo antes de escribirla: pendiente → enviando, de forma atómica.
     None si mientras tanto la cancelaste (o ya la tomó otro): entonces NO se envía."""
@@ -226,7 +257,7 @@ def tomar(item_id: str) -> dict | None:
         cola = salida()
         for x in cola:
             if x["id"] == item_id and x["estado"] == "pendiente":
-                x.update(estado="enviando", detalle="", actualizado=_ahora())
+                x.update(estado="enviando", detalle="", actualizado=_ahora(), veces_antes=_veces(x["clave"], x["texto"]))
                 _guardar(SALIDA, cola)
                 return x
     return None
@@ -241,18 +272,22 @@ def marcar(item_id: str, estado_: str, detalle: str = "", **extra) -> None:
         _guardar(SALIDA, cola)
 
 
+def anotar(k: str, detalle: str) -> None:
+    """Explica por qué una respuesta sigue esperando, sin sacarla de la cola."""
+    for x in pendientes(k):
+        marcar(x["id"], "pendiente", detalle)
+
+
 SIN_CONFIRMAR = ("Puede que sí haya salido: Facebook no lo confirmó. Mira la conversación en Marketplace "
                  "antes de escribirla de nuevo.")
 
 
 def confirmar_por_lectura(k: str) -> None:
     """Tras leer el chat: un envío sin confirmar cuyo texto ya aparece como tuyo (más veces que antes) se da por enviado."""
-    c = conversaciones().get(k) or {}
     for x in salida():
-        if x["clave"] != k or x["estado"] != "sin_confirmar":
+        if x["clave"] != k or x["estado"] != "sin_confirmar" or x.get("veces_antes") is None:
             continue
-        veces = sum(1 for m in c.get("mensajes") or [] if m["yo"] and m["texto"] == x["texto"])
-        if veces > int(x.get("veces_antes") or 0):
+        if _veces(k, x["texto"]) > x["veces_antes"]:
             marcar(x["id"], "enviado")
 
 
@@ -260,7 +295,7 @@ def reparar_atascados(navegador_ocupado: bool) -> None:
     """Un «enviando» de un proceso que murió (PC suspendida, Chrome cerrado) pasa a «sin confirmar»."""
     if navegador_ocupado:
         return
-    limite = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds")
+    limite = (almacen.ya() - timedelta(minutes=5)).isoformat(timespec="seconds")
     for x in salida():
         if x["estado"] == "enviando" and (x.get("actualizado") or x["creado"]) < limite:
             marcar(x["id"], "sin_confirmar", SIN_CONFIRMAR)
@@ -268,7 +303,7 @@ def reparar_atascados(navegador_ocupado: bool) -> None:
 
 def pendientes(k: str | None = None) -> list[dict]:
     """Respuestas por enviar (las vencidas se marcan como error: no se envía algo que escribiste hace un día)."""
-    limite = (datetime.now() - timedelta(hours=VENCE_HORAS)).isoformat(timespec="seconds")
+    limite = (almacen.ya() - timedelta(hours=VENCE_HORAS)).isoformat(timespec="seconds")
     salida_ = []
     for x in salida():
         if x["estado"] != "pendiente" or (k and x["clave"] != k):
@@ -278,6 +313,17 @@ def pendientes(k: str | None = None) -> list[dict]:
             continue
         salida_.append(x)
     return salida_
+
+
+def toca_enviar() -> bool:
+    """¿Hay respuestas que la última revisión no vio, o ya toca reintentar? Sin esto, una que no puede salir
+    abriría Facebook sin parar mientras la página esté abierta."""
+    e, cola = estado(), pendientes()
+    if not cola:
+        return False
+    empezo = e.get("empezo") or ""
+    limite = (almacen.ya() - timedelta(minutes=CADA_MINUTOS)).isoformat(timespec="seconds")
+    return empezo < limite or any(x["creado"] >= empezo for x in cola)
 
 
 # ------------------------------------------------------------------ prenda y respuestas sugeridas
@@ -383,7 +429,7 @@ def para_pagina(cfg: dict) -> dict:
 
 def toca_revisar(cfg: dict, ahora: datetime | None = None) -> bool:
     """¿Ya pasaron CADA_MINUTOS desde la última revisión y estamos en horario?"""
-    ahora = ahora or datetime.now()
+    ahora = ahora or almacen.ya()
     ritmo = cfg.get("ritmo") or {}
     if not int(ritmo.get("hora_desde", 8)) <= ahora.hour < int(ritmo.get("hora_hasta", 21)):
         return False

@@ -488,8 +488,8 @@ def con_fecha_carga(ficha: dict, fecha_carga: str | None = None) -> dict:
         fecha_carga = ficha["creado"]
     if not fecha_carga:
         try:
-            from datetime import datetime
-            fecha_carga = datetime.now().isoformat(timespec="seconds")
+            import almacen
+            fecha_carga = almacen.ahora()
         except Exception:  # noqa: BLE001
             return ficha
     fecha = _fmt_fecha_carga(fecha_carga)
