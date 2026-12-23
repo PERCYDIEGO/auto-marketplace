@@ -8,11 +8,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="/ui/tema.js?v=20261223modastore2"></script>
-<link rel="stylesheet" href="/ui/estilo.css?v=20261223modastore2">
+<script src="/ui/tema.js?v=20261223modastore3"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261223modastore3">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 <style>
-  .entrar { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+  .entrar { min-height: calc(100dvh - 85px); display: grid; place-items: center; padding: 24px 16px; }
   .entrar .card { width: min(400px, 100%); }
   .entrar .marca { margin: 0; padding: 24px; border-bottom: 1px solid var(--border); }
   .entrar .marca small { display: block; }
@@ -55,6 +55,7 @@
     </form>
   </div>
 </main>
+<footer class="licares"><span>Hecho por</span><img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></footer>
 <script>
   document.getElementById("ver").onclick = function () {
     var c = document.getElementById("clave"), ver = c.type === "password";

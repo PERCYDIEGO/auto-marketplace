@@ -718,3 +718,8 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 }
 @media (max-width: 440px) { header.top:has(.vd-nav) .nav a { font-size: 12px; } }
 
+/* Firma del autor: franja al pie; en páginas cortas queda abajo de la pantalla */
+body { min-height: 100dvh; }
+.licares { position: sticky; top: 100vh; display: flex; align-items: center; justify-content: center; gap: 16px; box-sizing: border-box; min-height: 85px; padding: 20px 16px; border-top: 1px solid var(--border); background: #0E1430; color: #fff; font-size: 14px; }
+.licares img { display: block; width: auto; height: 44px; }
+.vd-pagina:has(#vd-ficha:not([hidden])) .licares { padding-bottom: calc(96px + env(safe-area-inset-bottom)); } /* libra la barra fija de acciones */
