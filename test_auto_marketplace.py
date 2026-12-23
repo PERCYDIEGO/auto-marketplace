@@ -13,9 +13,11 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")  # los importadores imprimen • y ✗
 import os
 import unittest
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 # Las pruebas SIEMPRE con archivos temporales: nunca tocar los datos reales en Supabase (modo nube).
 os.environ["AM_NUBE"] = "0"
@@ -421,7 +423,8 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.c.get("/salir").location, "/vender")
             for regla in self.app.app.url_map.iter_rules():
                 for metodo in regla.methods:
-                    if regla.rule in permitidas.get(metodo, ()):
+                    if (regla.rule in permitidas.get(metodo, ())
+                            or metodo in ("GET", "HEAD") and regla.rule in self.app.PUBLICAS):
                         continue
                     ruta = re.sub(r"<(?:\w+:)?(\w+)>", lambda m: valores[m.group(1)], regla.rule)
                     with self.subTest(ruta=ruta, metodo=metodo):
@@ -634,7 +637,7 @@ class ApiTests(unittest.TestCase):
             consultar.assert_called_once()
 
     def test_guardar_la_cuenta_no_borra_los_demas_ajustes(self):
-        previo = {"vendedor": {"nombre": "Ana", "whatsapp": "999", "zona": "Lima", "horario": "9 a 6"},
+        previo = {"vendedor": {"nombre": "Ana", "whatsapp": "999", "zona": "Lima", "horario": "9 a 6", "tiktok": "tienda.qa"},
                   "ubicacion_marketplace": "Lima", "pie": "Gracias", "incluir_whatsapp": True, "delivery": True,
                   "mercado_libre": {"activo": True, "cookies": "c", "token": "t"},
                   "monitor": {"activo": True, "cuenta": "qa-1", "servicio_precios": "s"}}
@@ -948,13 +951,16 @@ class AutomaticoTests(unittest.TestCase):
 
     def test_acceso_remoto_deja_pasar_solo_los_recursos_de_entrar(self):
         import app
-        with mock.patch.object(app.nube, "remoto", return_value=True):
+        with mock.patch.object(app.nube, "remoto", return_value=True), \
+                mock.patch.object(almacen, "_todas", return_value=[]), \
+                mock.patch.object(almacen, "config", return_value={}):
             c = app.app.test_client()
-            for ruta in ("/ui/tema.js", "/ui/icon.svg", "/ui/licares.svg", "/ui/logo.svg", "/ui/icon-180.png", "/manifest.json", "/service-worker.js"):
+            for ruta in ("/", "/ui/tema.js", "/ui/icon.svg", "/ui/licares.svg", "/ui/logo.svg", "/ui/icon-180.png",
+                         "/manifest.json", "/service-worker.js", "/ui/tienda.css", "/ui/fuentes/Archivo.woff2"):
                 r = c.get(ruta)
                 self.assertEqual(r.status_code, 200, ruta)
                 r.close()
-            for ruta in ("/", "/inventario", "/vender", "/ui/inventario.js"):
+            for ruta in ("/cargar", "/inventario", "/vender", "/ui/inventario.js", "/ui/fuentes/Archivo.ttf"):
                 self.assertEqual(c.get(ruta).location, "/entrar", ruta)
             self.assertEqual(c.get("/api/catalogo").status_code, 401)
 
@@ -966,6 +972,195 @@ class AutomaticoTests(unittest.TestCase):
             z.write(self.tmp / "f" / "prenda_1_100.jpg", "carpeta/prenda_1_100.jpg")
         self.assertEqual(self.auto.importar_drive_nuevos(), 1)
         self.assertEqual(self.auto.importar_drive_nuevos(), 0)
+
+
+class TiendaPublicaTests(unittest.TestCase):
+    @staticmethod
+    def prenda(n, titulo, precio=70, **datos):
+        return {
+            "id": f"20261223-120000-{n:06x}", "estado": "publicado", "fotos": ["foto.jpg"],
+            "ficha": {"titulo": titulo, "precio": precio, "descripcion": "🎨 Colores: rosa, naranja, crema", "estado": "Nuevo"},
+            "descripcion_original": "texto privado", "codigo_prenda": "código privado",
+            "detalle": "detalle privado", "aprobaciones": [{"dispositivo_id": "dispositivo privado"}], **datos,
+        }
+
+    def setUp(self):
+        import app
+        self.app = app
+        self.items = [self.prenda(1, "vestido rosa para mujer <script>alert(1)</script> · talla Única · S/ 70")]
+        self.cfg = {"vendedor": {}}
+        self.c = app.app.test_client()
+        contextos = ExitStack()
+        self.addCleanup(contextos.close)
+        self.carpeta = Path(contextos.enter_context(tempfile.TemporaryDirectory()))
+        contextos.enter_context(mock.patch.object(almacen, "PRENDAS", self.carpeta))
+        contextos.enter_context(mock.patch.object(almacen, "_todas", return_value=self.items))
+        contextos.enter_context(mock.patch.object(almacen, "leer", side_effect=self.leer))
+        contextos.enter_context(mock.patch.object(almacen, "config", return_value=self.cfg))
+        contextos.enter_context(mock.patch.object(app.nube, "remoto", return_value=True))
+        self.firmar = contextos.enter_context(mock.patch.object(app.nube, "foto_url", return_value="https://fotos.example/foto.jpg"))
+        contextos.enter_context(mock.patch.dict(app.app.config, SECRET_KEY=os.urandom(16)))
+        contextos.enter_context(mock.patch.object(app, "CORREOS", {"identidad-admin"}))
+        contextos.enter_context(mock.patch.object(app, "VENDEDORAS", {"identidad-vendedora"}))
+
+    def leer(self, pid):
+        return next((d for d in self.items if d["id"] == pid), None)
+
+    def test_solo_prendas_publicas_y_fotos_autorizadas(self):
+        self.items.extend([
+            self.prenda(2, "Vestido borrador", estado="borrador"),
+            self.prenda(3, "Vestido en cola", estado="en_cola"),
+            self.prenda(4, "Vestido vendido", estado="vendido"),
+            self.prenda(5, "Vestido pendiente", precio_pendiente=90),
+            self.prenda(6, "Vestido sin foto", fotos=[]),
+        ])
+        r = self.c.get("/tienda")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["Cache-Control"], "public, max-age=0, s-maxage=60")
+        self.assertEqual(self.c.get("/").headers["Cache-Control"], "private, no-cache")
+        self.assertEqual(self.c.get("/tienda/").status_code, 200)
+        self.assertEqual(self.c.get("/?editar=abc").location, "/cargar?editar=abc")
+        html = r.get_data(as_text=True)
+        self.assertIn("Ver 1 prenda", html)
+        self.assertIn("Talla única, color rosa, naranja, crema", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+        for texto in ("<script>", "descripcion_original", "dispositivo_id", "detalle", "codigo", "texto privado", "noindex"):
+            self.assertNotIn(texto, html)
+        for d in self.items[1:]:
+            pid = d["id"]
+            with self.subTest(pid=pid):
+                self.assertNotIn(d["ficha"]["titulo"], html)
+                self.assertNotIn(pid, html)
+                self.assertEqual(self.c.get(f"/prenda/{pid}").status_code, 404)
+                self.assertEqual(self.c.get(f"/tienda/foto/{pid}/foto.jpg").status_code, 404)
+        pid = self.items[0]["id"]
+        carpeta = almacen.carpeta(pid)
+        carpeta.mkdir()
+        (carpeta / "privada.jpg").write_bytes(b"foto privada")
+        self.assertEqual(self.c.get(f"/tienda/foto/{pid}/privada.jpg").status_code, 404)
+        self.firmar.assert_not_called()
+        r = self.c.get(f"/tienda/foto/{pid}/foto.jpg")
+        self.assertEqual(r.location, "https://fotos.example/foto.jpg")
+        self.assertEqual(r.headers["Cache-Control"], "public, max-age=600, s-maxage=2400")
+        self.assertEqual(self.c.head(f"/prenda/{pid}").status_code, 200)
+        self.assertEqual(self.c.get("/api/catalogo").status_code, 401)
+        self.assertEqual(self.c.get(f"/foto/{pid}/foto.jpg").location, "/entrar")
+        self.assertEqual(self.c.get("/tienda/privada").location, "/entrar")
+
+    def test_ficha_fotos_metadatos_y_errores(self):
+        prenda = self.items[0]
+        prenda["fotos"].append("segunda.jpg")
+        pid = prenda["id"]
+        html = self.c.get(f"/prenda/{pid}", base_url="https://tienda.example").get_data(as_text=True)
+        self.assertIn(f'https://tienda.example/tienda/foto/{pid}/foto.jpg', html)
+        self.assertIn(f'https://tienda.example/prenda/{pid}', html)
+        self.assertIn(f'/tienda/foto/{pid}/segunda.jpg', html)
+        self.assertIn("Nuevo", html)
+        for ruta in ("/prenda/invalida", "/prenda/20261223-120000-ffffff"):
+            r = self.c.get(ruta)
+            self.assertEqual(r.status_code, 404)
+            self.assertIn("Esta prenda ya no está disponible", r.get_data(as_text=True))
+            self.assertIn("noindex", r.get_data(as_text=True))
+        with mock.patch.object(almacen, "_todas", side_effect=self.app.nube.ErrorNube):
+            r = self.c.get("/tienda")
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.headers["Cache-Control"], "private, no-cache")
+        self.assertIn("No pudimos cargar las prendas. Vuelve a intentarlo en un momento.", r.get_data(as_text=True))
+        self.assertIn("noindex", r.get_data(as_text=True))
+        self.assertIn('href="/tienda">Volver a intentar', r.get_data(as_text=True))
+
+    def test_contacto_prioriza_whatsapp_marketplace_y_tiktok(self):
+        prenda = self.items[0]
+        pid = prenda["id"]
+        ruta = f"/prenda/{pid}"
+        marketplace = "https://www.facebook.com/marketplace/item/123"
+        prenda.update(url=marketplace)
+        self.cfg["vendedor"] = {"whatsapp": "987654321", "tiktok": "tienda.qa"}
+        for numero in ("987654321", "51987654321", "987 654 321", "+51 987 654 321"):
+            self.cfg["vendedor"]["whatsapp"] = numero
+            html = self.c.get(ruta, base_url="https://tienda.example").get_data(as_text=True)
+            enlaces = re.findall(r'href="(https://wa\.me/[^"]+)"', html)
+            self.assertEqual(len(enlaces), 3)
+            self.assertEqual(enlaces[0], enlaces[1])
+            enlace_prenda = urlsplit(enlaces[1])
+            self.assertEqual(enlace_prenda.path, "/51987654321")
+            nombre = self.app.catalogo.tarjeta_publica(prenda)["nombre"]
+            self.assertEqual(parse_qs(enlace_prenda.query)["text"],
+                             [f"Hola, me interesa: {nombre}, S/ 70. ¿Sigue disponible? https://tienda.example{ruta}"])
+            self.assertNotIn("Marketplace", html)
+        self.cfg["vendedor"]["whatsapp"] = "98765"
+        html = self.c.get(ruta).get_data(as_text=True)
+        self.assertIn(f'href="{marketplace}" target="_blank" rel="noopener noreferrer"', html)
+        self.assertIn("Preguntar en Marketplace", html)
+        self.assertNotIn("wa.me", html)
+        for url in ("http://facebook.com/marketplace/item/123", "https://facebook.com.example/marketplace/item/123",
+                    "https://facebook.com/marketplace/you/selling", "https://example.com\\@facebook.com/marketplace/item/123"):
+            with self.subTest(url=url):
+                prenda["url"] = url
+                html = self.c.get(ruta).get_data(as_text=True)
+                self.assertIn("Ver TikTok de la tienda", html)
+                self.assertIn("https://www.tiktok.com/@tienda.qa", html)
+                self.assertNotIn("Marketplace", html)
+        self.cfg["vendedor"].clear()
+        html = self.c.get(ruta).get_data(as_text=True)
+        self.assertNotIn("Preguntar", html)
+        self.assertNotIn("Marketplace", html)
+        self.assertIn("Elige una prenda y pregunta por ella antes de comprar.", self.c.get("/tienda").get_data(as_text=True))
+
+    def test_titular_usa_minimos_reales_y_el_perchero_empieza_por_tipos_menos_comunes(self):
+        self.items.extend([
+            self.prenda(2, "Vestido verde", 155, publicado="2026-12-23T11:00:00"),
+            self.prenda(3, "Vestido azul", 90, creado="2026-12-23T10:00:00"),
+            self.prenda(4, "Casaca rosa", 115),
+            self.prenda(5, "Abrigo rojo", 230),
+        ])
+        tarjetas = self.app.catalogo.publicas(self.items)
+        self.assertEqual([t["nombre"] for t in tarjetas], ["Casaca rosa", "Abrigo rojo", "Vestido verde", "Vestido azul",
+                                                         "Vestido rosa <script>alert(1)</script>"])
+        html = self.c.get("/tienda").get_data(as_text=True)
+        self.assertIn("Vestidos desde S/ 70 y casacas desde S/ 115", html)
+        self.items.clear()
+        html = self.c.get("/tienda").get_data(as_text=True)
+        self.assertIn("Pronto habrá prendas nuevas", html)
+        self.assertNotIn('class="riel"', html)
+        self.assertNotIn('class="grid"', html)
+
+    def test_nombre_de_una_palabra_lleva_color_y_sin_talla_se_pregunta(self):
+        self.items[:] = [self.prenda(7, "Vestido para mujer")]
+        tarjeta = self.app.catalogo.tarjeta_publica(self.items[0])
+        self.assertEqual(tarjeta["nombre"], "Vestido color rosa, naranja, crema")
+        with self.app.app.test_request_context():
+            contacto = self.app._contacto_prenda({**tarjeta, "talla": ""}, "51900000000", "")
+        self.assertIn("¿Qué talla es?", parse_qs(urlsplit(contacto["url"]).query)["text"][0])
+
+    def test_tiktok_acepta_usuario_o_perfil_y_rechaza_enlace_corto(self):
+        for valor in ("@tienda.qa", "https://www.tiktok.com/@tienda.qa?lang=es", "tiktok.com/@tienda.qa"):
+            self.assertEqual(self.app._usuario_tiktok(valor), "tienda.qa")
+        self.assertEqual(self.app._usuario_tiktok("https://vm.tiktok.com/ZMabc/"), "")
+        with mock.patch.object(self.app.nube, "remoto", return_value=False), \
+                mock.patch.object(almacen, "guardar_config") as guardar:
+            r = self.c.post("/api/config", json={"vendedor": {"tiktok": "https://vm.tiktok.com/ZMabc/"}})
+        self.assertEqual(r.status_code, 400)
+        guardar.assert_not_called()
+
+    def test_sesion_redirige_raiz_pero_permite_tienda(self):
+        for correo, inicio in (("identidad-admin", "/inventario"), ("identidad-vendedora", "/vender")):
+            with self.subTest(correo=correo):
+                with self.c.session_transaction() as sesion:
+                    sesion["correo"] = correo
+                self.assertEqual(self.c.get("/").location, inicio)
+                self.assertEqual(self.c.get("/entrar").location, inicio)
+                self.assertEqual(self.c.get("/tienda").status_code, 200)
+
+    def test_config_guarda_y_conserva_tiktok(self):
+        with self.c.session_transaction() as sesion:
+            sesion["correo"] = "identidad-admin"
+        self.cfg["vendedor"] = {"whatsapp": "987654321"}
+        with mock.patch.object(almacen, "guardar_config", side_effect=lambda cambio: (cambio(self.cfg), self.cfg)[1]):
+            r = self.c.post("/api/config", json={"vendedor": {"whatsapp": "987654321", "tiktok": "https://www.tiktok.com/@tienda.qa?lang=es"}})
+            self.assertEqual(r.get_json()["config"]["vendedor"]["tiktok"], "tienda.qa")
+            r = self.c.post("/api/config", json={"vendedor": {"whatsapp": "987654321"}})
+            self.assertEqual(r.get_json()["config"]["vendedor"]["tiktok"], "tienda.qa")
 
 
 class CuentaFacebookTests(unittest.TestCase):

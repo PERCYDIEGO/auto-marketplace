@@ -18,9 +18,10 @@ import time
 from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
-from flask import Flask, abort, jsonify, redirect, request, send_file, send_from_directory, session
+from flask import (Flask, abort, jsonify, redirect, render_template, request,
+                   send_file, send_from_directory, session, url_for)
 
 import almacen
 import catalogo
@@ -58,7 +59,7 @@ RAIZ = Path(__file__).resolve().parent
 MAX_FOTOS = 10
 MAX_BYTES = 15 * 1024 * 1024
 
-app = Flask(__name__, static_folder=None)
+app = Flask(__name__, static_folder=None, template_folder="ui")
 app.config["MAX_CONTENT_LENGTH"] = MAX_FOTOS * MAX_BYTES + 2 * 1024 * 1024
 app.json.ensure_ascii = False
 if nube.remoto():
@@ -71,6 +72,8 @@ CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(","
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
 LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/ui/licares.svg", "/ui/logo.svg", "/ui/icon-180.png", "/manifest.json", "/service-worker.js")
+LIBRES += ("/ui/tienda.css", "/ui/fuentes/Archivo.woff2")
+PUBLICAS = {"/", "/tienda", "/prenda/<pid>", "/tienda/foto/<pid>/<nombre>"}
 RUTAS_VENDEDORA = {
     "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
             "/manifest.json", "/service-worker.js", "/salir"},
@@ -92,17 +95,18 @@ def _solo_local():
     Siempre: un POST tiene que venir de esta misma web (evita que otra página mande publicar)."""
     if nube.remoto():
         inicio = _inicio_sesion(session.get("correo"))
+        ruta = request.url_rule.rule if request.url_rule else request.path
+        publica = request.method in ("GET", "HEAD") and request.url_rule is not None and ruta in PUBLICAS
         # Una renovación al día: quien la usa a diario no vuelve a ingresar, y las fotos conservan su caché.
         hoy = almacen.ya().date().isoformat()
         if inicio != "/entrar" and request.path.startswith("/api/") and session.get("dia") != hoy:
             session["dia"] = hoy
-        if inicio == "/vender":
-            ruta = request.url_rule.rule if request.url_rule else request.path
+        if inicio == "/vender" and not publica:
             if ruta not in RUTAS_VENDEDORA.get(request.method, ()):
                 if request.path.startswith("/api/") or request.method != "GET":
                     return _error("Tu cuenta solo puede usar Vender.", 403)
                 return redirect("/vender")
-        elif request.path not in LIBRES and inicio == "/entrar":
+        elif request.path not in LIBRES and inicio == "/entrar" and not publica:
             if request.path.startswith("/api/") or request.method != "GET":
                 if request.path != "/entrar":
                     return jsonify({"ok": False, "error": "Tu sesión venció: recarga la página y vuelve a entrar."}), 401
@@ -134,7 +138,10 @@ def _solo_local():
 @app.route("/entrar", methods=["GET", "POST"])
 def entrar():
     if not nube.remoto():
-        return redirect("/")
+        return redirect("/cargar")
+    inicio_sesion = _inicio_sesion(session.get("correo"))
+    if request.method in ("GET", "HEAD") and inicio_sesion != "/entrar":
+        return redirect(inicio_sesion)
     error = info = correo = ""
     codigo = 200
     if request.method == "POST":
@@ -210,7 +217,121 @@ def _falta_aprobaciones(d: dict) -> str:
 # ------------------------------------------------------------------ páginas
 @app.get("/")
 def pagina():
+    if request.args.get("editar"):  # enlace del inventario anterior a /cargar
+        return redirect(url_for("cargar", editar=request.args["editar"]))
+    if nube.remoto():
+        inicio = _inicio_sesion(session.get("correo"))
+        if inicio != "/entrar":
+            return redirect(inicio)
+    resp = app.make_response(tienda())
+    resp.headers["Cache-Control"] = "private, no-cache"  # aquí la respuesta depende de la sesión
+    return resp
+
+
+@app.get("/cargar")
+def cargar():
     return send_from_directory(RAIZ / "ui", "index.html")
+
+
+def _usuario_tiktok(valor) -> str:
+    valor = str(valor or "").strip()
+    valor = re.sub(r"^(?:https?://)?(?:www\.|m\.)?tiktok\.com/", "", valor, flags=re.I)
+    if "://" in valor or "tiktok.com" in valor.lower():  # enlace corto de «Compartir»: no trae el usuario
+        return ""
+    usuario = re.split(r"[/?#]", valor, maxsplit=1)[0].lstrip("@")
+    return re.sub(r"[^A-Za-z0-9._]", "", usuario)[:24]
+
+
+def _enlace_whatsapp(numero: str, mensaje: str) -> str:
+    return f"https://wa.me/{numero}?{urlencode({'text': mensaje})}"
+
+
+def _contactos_tienda() -> tuple[str, str]:
+    vendedor = almacen.config().get("vendedor") or {}
+    numero = re.sub(r"\D", "", str(vendedor.get("whatsapp") or ""))
+    if re.fullmatch(r"9[0-9]{8}", numero):
+        numero = "51" + numero
+    if not re.fullmatch(r"51[0-9]{9}", numero):
+        numero = ""
+    return numero, _usuario_tiktok(vendedor.get("tiktok"))
+
+
+def _contacto_prenda(prenda: dict, numero: str, tiktok: str) -> dict | None:
+    if numero:
+        enlace = url_for("prenda_publica", pid=prenda["id"], _external=True)
+        mensaje = f"Hola, me interesa: {prenda['nombre']}, S/ {prenda['precio']}. ¿Sigue disponible?{'' if prenda['talla'] else ' ¿Qué talla es?'} {enlace}"
+        return {"url": _enlace_whatsapp(numero, mensaje), "texto": "Preguntar",
+                "texto_ficha": "Preguntar por WhatsApp", "whatsapp": True}
+    if prenda["url"]:
+        return {"url": prenda["url"], "texto": "Ver en Marketplace",
+                "texto_ficha": "Preguntar en Marketplace", "whatsapp": False}
+    if tiktok:
+        return {"url": tiktok, "texto": "Ver TikTok", "texto_ficha": "Ver TikTok de la tienda",
+                "ayuda": "Envíanos el enlace de esta prenda por mensaje.", "whatsapp": False}
+    return None
+
+
+def _descripcion_prenda(p: dict) -> str:
+    medida = [f"talla {p['talla']}" if p["talla"] else "", f"color {p['color']}" if p["color"] else ""]
+    medida = ", ".join(filter(None, medida))
+    partes = [f"S/ {p['precio']}", medida[:1].upper() + medida[1:], p["estado_prenda"]]
+    return ". ".join(filter(None, partes)) + "."
+
+
+def _render_tienda(tarjetas=(), prenda=None, vendedor=("", ""), error="", estado=200, reintentar=""):
+    numero, usuario = vendedor
+    whatsapp = _enlace_whatsapp(numero, "Hola, vi su tienda ModaTexStore.") if numero else ""
+    tiktok = f"https://www.tiktok.com/@{usuario}" if usuario else ""
+    destacada = prenda or (tarjetas[0] if tarjetas else None)
+    imagen = (url_for("foto_publica", pid=destacada["id"], nombre=destacada["fotos"][0], _external=True)
+              if destacada else url_for("ui", archivo="icon-180.png", _external=True))
+    encabezado = error or (prenda["nombre"] if prenda else catalogo.titular(tarjetas))
+    introduccion = ("Elige una prenda y pregunta por ella. Te respondemos por WhatsApp." if whatsapp
+                    else "Elige una prenda y pregunta por ella antes de comprar.")
+    descripcion = error or (_descripcion_prenda(prenda) if prenda else introduccion)
+    canonica = (url_for("prenda_publica", pid=prenda["id"], _external=True) if prenda
+                else url_for("tienda", _external=True))
+    contactos = {t["id"]: _contacto_prenda(t, numero, tiktok) for t in ([prenda] if prenda else tarjetas)}
+    html = render_template("tienda.html", tarjetas=tarjetas, prenda=prenda, encabezado=encabezado,
+                           introduccion=introduccion, descripcion=descripcion, imagen=imagen, canonica=canonica,
+                           whatsapp=whatsapp, tiktok=tiktok, usuario_tiktok=usuario, contactos=contactos, error=error, reintentar=reintentar)
+    # El CDN de Vercel guarda 1 min lo que se ve bien: las visitas no leen Supabase cada vez.
+    cache = "public, max-age=0, s-maxage=60" if estado == 200 else "private, no-cache"
+    return html, estado, {"Cache-Control": cache}
+
+
+def _tienda_no_disponible():
+    return _render_tienda(error="No pudimos cargar las prendas. Vuelve a intentarlo en un momento.", estado=503,
+                          reintentar=request.path)
+
+
+@app.get("/tienda", strict_slashes=False)
+def tienda():
+    try:
+        # En Vercel, todas() guarda la lista 10 s; en la PC además migraría números, y una visita no debe escribir.
+        tarjetas = catalogo.publicas(almacen.todas() if nube.remoto() else almacen._todas())
+        return _render_tienda(tarjetas=tarjetas, vendedor=_contactos_tienda())
+    except nube.ErrorNube:
+        return _tienda_no_disponible()
+
+
+def _leer_prenda_publica(pid: str) -> dict:
+    if not almacen.ID_OK.fullmatch(pid):
+        return {}
+    datos = almacen.leer(pid) or {}
+    return datos if catalogo.publica(datos) else {}
+
+
+@app.get("/prenda/<pid>", strict_slashes=False)
+def prenda_publica(pid: str):
+    try:
+        datos = _leer_prenda_publica(pid)
+        vendedor = _contactos_tienda()
+        if not datos:
+            return _render_tienda(vendedor=vendedor, error="Esta prenda ya no está disponible", estado=404)
+        return _render_tienda(prenda=catalogo.tarjeta_publica(datos), vendedor=vendedor)
+    except nube.ErrorNube:
+        return _tienda_no_disponible()
 
 
 @app.get("/manifest.json")
@@ -253,26 +374,35 @@ def pagina_vender():
 
 @app.get("/ui/<path:archivo>")
 def ui(archivo: str):
-    if Path(archivo).suffix.lower() not in {".css", ".js", ".svg", ".png"}:
+    extension = Path(archivo).suffix.lower()
+    if extension not in {".css", ".js", ".svg", ".png", ".woff2"}:
         abort(404)
     resp = send_from_directory(RAIZ / "ui", archivo)
-    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Cache-Control"] = "public, max-age=31536000" if extension == ".woff2" else "no-cache"
     return resp
 
 
 @app.get("/foto/<pid>/<nombre>")
 def foto(pid: str, nombre: str):
+    ruta = _ruta_foto(pid, nombre)
+    if nube.remoto() and _inicio_sesion(session.get("correo")) == "/vender":
+        datos = almacen.leer(pid) or {}
+        if nombre not in (datos.get("fotos") or []) or not (catalogo.vendible(datos) or catalogo.vendida_reciente(datos)):
+            abort(404)
+    return _servir_foto(pid, nombre, ruta)
+
+
+def _ruta_foto(pid: str, nombre: str) -> Path:
     try:
         c = almacen.carpeta(pid)
     except ValueError:
         abort(404)
     if not re.fullmatch(r"[\w.-]+\.(jpg|jpeg|png)", nombre, re.I):
         abort(404)
-    if nube.remoto() and _inicio_sesion(session.get("correo")) == "/vender":
-        datos = almacen.leer(pid) or {}
-        if nombre not in (datos.get("fotos") or []) or not (catalogo.vendible(datos) or catalogo.vendida_reciente(datos)):
-            abort(404)
-    ruta = c / nombre
+    return c / nombre
+
+
+def _servir_foto(pid: str, nombre: str, ruta: Path, datos=None):
     # Si la foto ya está local, se sirve sin consultar Supabase (rápido).
     if ruta.is_file():
         return send_file(ruta, max_age=3600)
@@ -284,13 +414,29 @@ def foto(pid: str, nombre: str):
         r.headers["Cache-Control"] = "private, max-age=3000"
         return r
     # Si no está local y no es remoto, validar contra la ficha y bajarla.
-    datos = almacen.leer(pid) or {}
+    if datos is None:
+        datos = almacen.leer(pid) or {}
     if nombre not in (datos.get("fotos") or []) + ["error.png"]:
         abort(404)
     almacen.bajar_fotos(pid, [nombre])
     if not ruta.is_file():
         abort(404)
     return send_file(ruta, max_age=3600)
+
+
+@app.get("/tienda/foto/<pid>/<nombre>")
+def foto_publica(pid: str, nombre: str):
+    ruta = _ruta_foto(pid, nombre)
+    try:
+        datos = _leer_prenda_publica(pid)
+        if nombre not in (datos.get("fotos") or []):
+            abort(404)
+        resp = _servir_foto(pid, nombre, ruta, datos)
+    except nube.ErrorNube:
+        return _tienda_no_disponible()
+    # La suma queda bajo 1 h, que es lo que dura el enlace firmado de Supabase.
+    resp.headers["Cache-Control"] = "public, max-age=600, s-maxage=2400"
+    return resp
 
 
 @app.get("/captura-mercado/<nombre>")
@@ -1090,12 +1236,17 @@ def api_config():
         ml = c.get("mercado_libre") or {}
         cuerpo = {**c, **{f"mercado_libre_{k}": ml.get(k) for k in ("activo", "cookies", "token")}, **enviado}
         v = cuerpo.get("vendedor") or {}
+        vendedor_anterior = c.get("vendedor") or {}
         c["vendedor"] = {
             "nombre": str(v.get("nombre") or "").strip()[:60],
             "whatsapp": re.sub(r"[^\d+ ]", "", str(v.get("whatsapp") or ""))[:16].strip(),
             "zona": str(v.get("zona") or "").strip()[:80],
             "horario": str(v.get("horario") or "").strip()[:80],
         }
+        if "tiktok" in (enviado.get("vendedor") or {}):
+            c["vendedor"]["tiktok"] = _usuario_tiktok(v["tiktok"])
+        elif "tiktok" in vendedor_anterior:
+            c["vendedor"]["tiktok"] = vendedor_anterior["tiktok"]
         c["ubicacion_marketplace"] = str(cuerpo.get("ubicacion_marketplace") or "").strip()[:80]
         if cuerpo.get("categoria_unisex") in CATEGORIAS:
             c["categoria_unisex"] = cuerpo["categoria_unisex"]
@@ -1120,6 +1271,9 @@ def api_config():
             "token": str(cuerpo.get("mercado_libre_token") or ""),
         }
 
+    tiktok = (enviado.get("vendedor") or {}).get("tiktok")
+    if tiktok and not _usuario_tiktok(tiktok):
+        return _error("Escribe tu usuario de TikTok, por ejemplo @modatex_store.")
     if "clave_ia" in cuerpo and nube.remoto() and str(cuerpo.get("clave_ia") or "").strip():
         return _error("La clave de IA se cambia desde la PC (no desde internet).")
     if "clave_ia" in cuerpo and not nube.remoto():

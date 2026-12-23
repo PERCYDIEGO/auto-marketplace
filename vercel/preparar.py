@@ -25,9 +25,10 @@ for nombre in CODIGO:
 for f in (RAIZ / "ui").iterdir():
     if f.is_file() and f.suffix in UI and ".bak" not in f.name:
         shutil.copy2(f, SALIDA / "ui" / f.name)
+assert all((SALIDA / "ui" / n).is_file() for n in ("tienda.html", "tienda.css")), "Falta la tienda pública"
 fuentes = SALIDA / "ui" / "fuentes"
 fuentes.mkdir()
-for nombre in ("Archivo.ttf", "OFL.txt"):
+for nombre in ("Archivo.ttf", "Archivo.woff2", "OFL.txt"):
     shutil.copy2(RAIZ / "ui" / "fuentes" / nombre, fuentes / nombre)
 # El PWA debe tener el service worker en la raíz del paquete: app.py lo sirve
 # desde /service-worker.js y ahí se versiona la caché de los recursos visibles.

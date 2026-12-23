@@ -459,13 +459,13 @@ async function cargar() {
     st.facebook = !!r.facebook; $("aviso-facebook").hidden = st.facebook || (r.publicador && r.publicador.modo === "login");
     st.mercado_libre = !!r.mercado_libre;
     if (nueva !== firma) { firma = nueva; pintarLista(); }
-    // /?editar=<id> (desde el Inventario): abre esa prenda en la ficha una sola vez
+    // /cargar?editar=<id> (desde el Inventario): abre esa prenda en la ficha una sola vez
     const pedir = new URLSearchParams(location.search).get("editar");
     if (pedir && !st.editarAbierto) {
       st.editarAbierto = true;
       const p = st.prendas.find(x => x.id === pedir);
       if (p) editar(p); else toast("No encontré esa prenda: puede que ya se haya borrado.", "warning");
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", "/cargar");
     }
   } catch (e) {
     firma = "";
@@ -475,8 +475,15 @@ async function cargar() {
 }
 
 /* ---------- ajustes ---------- */
+const DATOS_VENDEDOR = ["whatsapp", "zona", "tiktok"];
+function pintarVendedor() {
+  for (const k of DATOS_VENDEDOR) $("aj-" + k).value = st.opciones?.config?.vendedor?.[k] || "";
+}
 async function abrirAjustes() {
-  if (!$("ajustes").open) $("ajustes").showModal();
+  if (!$("ajustes").open) {
+    pintarVendedor();
+    $("ajustes").showModal();
+  }
   if (st.cargandoMonitor) return;
   st.cargandoMonitor = true;
   st.errorMonitor = "";
@@ -484,6 +491,7 @@ async function abrirAjustes() {
   try {
     await configuracionInicial;
     st.opciones = await api("/api/opciones");
+    pintarVendedor();
   } catch (e) {
     st.errorMonitor = "No se pudo consultar el Monitor. Puedes seguir cargando prendas.";
   } finally {
@@ -508,6 +516,7 @@ function pintarConexion() {
   else if (cuenta) mensaje = "Sesión reportada como activa. Se volverá a validar antes de publicar.";
   $("aj-monitor-estado").textContent = mensaje;
   $("aj-monitor-cuenta").disabled = !!st.cargandoMonitor || !!st.errorMonitor;
+  for (const k of DATOS_VENDEDOR) $("aj-" + k).disabled = !!st.cargandoMonitor || !!st.errorMonitor;
   $("aj-guardar").disabled = !!st.cargandoMonitor || !!st.errorMonitor || !st.opciones;
 }
 function pintarMonitor() {
@@ -535,19 +544,26 @@ $("aj-form").addEventListener("submit", async e => {
   e.preventDefault();
   if (st.cargandoMonitor || st.errorMonitor || !st.opciones) return;
   const activarAutomatica = !$("aj-monitor-cuenta").value && !st.opciones.config?.monitor?.activo;
-  if (!cuentaMonitorEditada && !activarAutomatica) {
+  const vendedor = st.opciones.config?.vendedor || {};
+  const datos = Object.fromEntries(DATOS_VENDEDOR.map(k => [k, $("aj-" + k).value.trim()]));
+  const cambioVendedor = DATOS_VENDEDOR.some(k => datos[k] !== (vendedor[k] || ""));
+  if (!cuentaMonitorEditada && !activarAutomatica && !cambioVendedor) {
     $("ajustes").close();
     return;
   }
+  $("aj-error").textContent = "";
   ocupado($("aj-guardar"), true);
   try {
-    const r_ia = await api("/api/config", {
-      monitor_activo: true,
-      monitor_cuenta: $("aj-monitor-cuenta").value,
-    });
-    st.opciones.config = r_ia.config; $("ajustes").close(); toast("Ajustes guardados.");
+    const cambios = {};
+    if (cuentaMonitorEditada || activarAutomatica) {
+      cambios.monitor_activo = true;
+      cambios.monitor_cuenta = $("aj-monitor-cuenta").value;
+    }
+    if (cambioVendedor) cambios.vendedor = { ...vendedor, ...datos };
+    const r_ia = await api("/api/config", cambios);
+    st.opciones.config = r_ia.config; $("ajustes").close(); toast("Ajustes guardados."); avisoVendedor();
     cargar();
-  } catch (err) { toast(err.message, "warning-circle"); }
+  } catch (err) { $("aj-error").textContent = err.message; }
   finally { ocupado($("aj-guardar"), false); }
 });
 function pedirFacebook() {
@@ -568,6 +584,7 @@ configuracionInicial = api("/api/opciones?inicio=1").then(opciones => {
   st.opciones ||= opciones;
   if (!$("f-categoria").value) $("f-categoria").value = opciones.config?.categoria_unisex || "";
   if (!opciones.config?.monitor?.activo) $("aviso-facebook").hidden = false;
+  avisoVendedor();
   vista();
 }).catch(e => toast("No se pudieron leer las opciones iniciales: " + e.message, "warning-circle", true));
 cargar();

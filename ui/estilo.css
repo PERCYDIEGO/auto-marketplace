@@ -504,6 +504,8 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 /* Encabezado de Prendas: botón y buscador en una fila; en celular, uno debajo del otro a todo el ancho */
 .card-head .acc { align-items: center; }
 @media (max-width: 680px) { .card-head .acc { flex-direction: column; align-items: stretch; } .card-head .acc #mercado { justify-content: center; } }
+dialog .card-head { flex-wrap: nowrap; }
+dialog .card-head .acc { width: auto; margin-left: auto; flex-direction: row; }
 
 /* ---------- Mensajes ---------- */
 .nav-num { min-width: 20px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }

@@ -453,7 +453,7 @@ function fila(p) {
 
   let ops = "";
   if (p.estado === "en_cola") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="desaprobar" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Volver a revisar</button>`;
-  if (p.estado === "publicado") ops += `<a class="btn btn-sm btn-ghost" href="/?editar=${encodeURIComponent(p.id)}"><i class="ph ph-pencil-simple" aria-hidden="true"></i>Editar ficha</a>`;
+  if (p.estado === "publicado") ops += `<a class="btn btn-sm btn-ghost" href="/cargar?editar=${encodeURIComponent(p.id)}"><i class="ph ph-pencil-simple" aria-hidden="true"></i>Editar ficha</a>`;
   if (p.estado === "descartado") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Recuperar</button>`;
   if (p.estado === "por_quitar") ops += `<button type="button" class="btn btn-sm" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>No se vendió</button>`;
   if (p.estado === "vendido") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="republicar" data-id="${id}"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Publicar de nuevo</button>`;

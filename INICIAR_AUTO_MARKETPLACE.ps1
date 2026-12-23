@@ -49,8 +49,8 @@ if (-not $chrome) {
     )
     $chrome = $candidatos | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 }
-if ($chrome) { Start-Process -FilePath $chrome -ArgumentList $UrlLocal }
-else { Start-Process $UrlLocal }
+if ($chrome) { Start-Process -FilePath $chrome -ArgumentList "$UrlLocal/cargar" }
+else { Start-Process "$UrlLocal/cargar" }
 
 if ($Tunel) {
     $cloudflared = "C:\Program Files (x86)\cloudflared\cloudflared.exe"
