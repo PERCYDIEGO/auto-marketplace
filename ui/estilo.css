@@ -659,7 +659,7 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 .vd-vendidas summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-weight: 600; }
 .vd-vendidas ul { list-style: none; margin: 0; padding: 0; }
 .vd-vendida, .vd-confirmar-prenda { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 0; }
-.vd-detalle { display: grid; gap: 16px; margin-top: 8px; padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
+.vd-detalle { display: grid; gap: 16px; margin-top: 8px; }
 .vd-galeria .vd-foto { border-radius: var(--radius-sm); }
 .vd-carrusel { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 6px; }
 .vd-carrusel .btn, .vd-clienta-pie .btn { min-width: 44px; font-size: 24px; padding: 0 8px; }
@@ -720,6 +720,8 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 
 /* Firma del autor: franja al pie; en páginas cortas queda abajo de la pantalla */
 body { min-height: 100dvh; }
-.licares { position: sticky; top: 100vh; display: flex; align-items: center; justify-content: center; gap: 16px; box-sizing: border-box; min-height: 85px; padding: 20px 16px; border-top: 1px solid var(--border); background: #0E1430; color: #fff; font-size: 14px; }
+.licares { position: sticky; top: 100vh; display: flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-height: 85px; padding: 20px 16px; border-top: 1px solid var(--border); background: #0E1430; color: #fff; font-size: 14px; }
 .licares img { display: block; width: auto; height: 44px; }
-.vd-pagina:has(#vd-ficha:not([hidden])) .licares { padding-bottom: calc(96px + env(safe-area-inset-bottom)); } /* libra la barra fija de acciones */
+.vd-pagina:has(#vd-ficha:not([hidden])) .licares { padding-bottom: calc(85px + env(safe-area-inset-bottom)); } /* libra la barra fija de acciones */
+@media (max-width: 760px) { body:has(.chat.viendo) .licares { display: none; } } /* el chat abierto ocupa la pantalla justa */
+.toast { border: 1px solid color-mix(in srgb, var(--bg) 35%, transparent); } /* se distingue sobre la franja */
