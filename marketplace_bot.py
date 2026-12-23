@@ -549,7 +549,7 @@ class BotMarketplace:
     BANDEJA = "https://www.facebook.com/marketplace/inbox/"
 
     def _filas_bandeja(self):
-        return self.page.locator('[role="main"] [role="button"]').filter(has_text=" · ")
+        return self.page.locator('[role="main"] [role="button"]')  # leer_fila descarta lo que no es conversación
 
     def bandeja(self) -> list[dict]:
         """Conversaciones de la pestaña «Venta» (solo de tus publicaciones): [{comprador, titulo, vista, hora}]."""
@@ -569,13 +569,16 @@ class BotMarketplace:
         return [f for f in (leer_fila(t) for t in textos) if f]
 
     def _fila(self, fila: dict):
-        """La fila de la bandeja de ESA conversación: comprador y título idénticos (nunca por parecido)."""
+        """La fila de la bandeja de ESA conversación: comprador y título idénticos (nunca por parecido).
+        Si Facebook la lista sin título, se compara el último mensaje y la hora."""
         from mensajes import leer_fila
         filas = self._filas_bandeja()
         halladas = []
         for i in range(filas.count()):
             f = leer_fila(filas.nth(i).inner_text())
-            if f and f["comprador"] == fila["comprador"] and f["titulo"] == fila["titulo"]:
+            if not f or f["comprador"] != fila["comprador"]:
+                continue
+            if f["titulo"] == fila["titulo"] if f["titulo"] else (f["vista"], f["hora"]) == (fila["vista"], fila["hora"]):
                 halladas.append(filas.nth(i))
         if len(halladas) > 1:
             raise ErrorMarketplace("Hay dos conversaciones iguales en la bandeja: respóndela desde Facebook.")
@@ -599,14 +602,28 @@ class BotMarketplace:
           return [...log.querySelectorAll('[aria-label^="Presionar Enter, Mensaje enviado"]')].map(e => e.getAttribute('aria-label'));
         }""", f"Mensajes de la conversación con el título {self._nombre_chat(fila)}")
 
+    def _titulo_abierto(self, comprador: str) -> str:
+        """Prenda del único chat abierto, si es de ese comprador."""
+        prefijo = f"Mensajes de la conversación con el título {comprador} · "
+        nombres = [x for x in self.page.locator('[role="log"]').evaluate_all(
+            "els => els.map(e => e.getAttribute('aria-label') || '')") if x]
+        return nombres[0][len(prefijo):].strip() if len(nombres) == 1 and nombres[0].startswith(prefijo) else ""
+
     def abrir_chat(self, fila: dict) -> list[str]:
-        """Abre la conversación (ventanita de chat) y devuelve las etiquetas de sus mensajes."""
+        """Abre la conversación (ventanita de chat) y devuelve las etiquetas de sus mensajes.
+        Si la fila venía sin prenda, completa fila["titulo"] con la que muestra el chat."""
+        self.cerrar_chats()  # con otro chat abierto no se sabría cuál es el de esta fila
         el = self._fila(fila)
         if el is None:
             raise ErrorMarketplace("La conversación ya no aparece en la bandeja de Marketplace.")
         try:
             el.click()
             fin = time.time() + 15
+            while time.time() < fin and not fila["titulo"]:
+                time.sleep(0.5)
+                fila["titulo"] = self._titulo_abierto(fila["comprador"])
+            if not fila["titulo"]:
+                raise ErrorMarketplace("Facebook no mostró de qué prenda es la conversación. Se intenta en la próxima revisión.")
             while time.time() < fin and self._caja_chat(fila) is None:
                 time.sleep(0.5)
             _pausa(2, 3)  # que cargue el historial
@@ -614,6 +631,13 @@ class BotMarketplace:
         except (PlaywrightError, PlaywrightTimeout) as exc:
             print(f"   [detalle] {exc}")
             raise ErrorMarketplace("Facebook tardó en abrir la conversación. Se intenta en la próxima revisión.") from exc
+
+    def etiquetas_abiertas(self, fila: dict) -> list[str]:
+        """Relee la conversación ya abierta. [] si Facebook no contesta (se lee en la próxima revisión)."""
+        try:
+            return self._etiquetas_chat(fila)
+        except PlaywrightError:
+            return []
 
     def _mias_con(self, fila: dict, texto: str) -> int:
         """Cuántos mensajes tuyos con ese texto hay en esa conversación (para confirmar que salió UNO más)."""

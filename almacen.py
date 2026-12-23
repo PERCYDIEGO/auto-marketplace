@@ -163,12 +163,7 @@ def _ruta_local(ruta) -> Path | None:
 def leer_json(ruta: Path, defecto=None):
     ruta = Path(ruta)
     local = _ruta_local(ruta)
-    # Modo PC (no remoto): si hay copia local, se usa primero (rápido, sin Supabase).
-    if local is not None and not nube.remoto() and local.is_file():
-        try:
-            return json.loads(local.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
-            pass
+    # Con la nube activa manda la nube también en la PC: lo que se responde o aprueba en Vercel solo está ahí.
     clave = _clave_nube(ruta)
     if clave:  # sin try: si Supabase falla, mejor un error que pisar datos con un {} vacío
         datos = nube.doc_leer(clave)
@@ -194,7 +189,7 @@ def escribir_json(ruta: Path, datos) -> None:
     clave = _clave_nube(ruta)
     if clave:
         nube.doc_guardar(clave, datos)
-    # Modo PC: además de la nube, se deja copia local para leer rápido y sin red.
+    # Modo PC: además de la nube, se deja copia local como respaldo (con la nube activa no se lee).
     local = _ruta_local(ruta)
     if local is not None:
         try:
@@ -279,8 +274,8 @@ def _numero_prenda() -> int:
     """Reserva el siguiente número permanente, respetando fichas existentes."""
     _migrar_numeros()
     if nube.remoto():
-        cfg = config()
-        ultimo = int(cfg.get("ultimo_numero_prenda", 0) or 0) + 1
+        usados = [int(d["numero_prenda"]) for d in _todas() if str(d.get("numero_prenda", "")).isdigit()]
+        ultimo = max([int(config().get("ultimo_numero_prenda", 0) or 0), *usados]) + 1
         guardar_config(lambda x: x.update(ultimo_numero_prenda=ultimo))
         return ultimo
     secuencia = _secuencia_path()
@@ -399,6 +394,7 @@ def agregar_fotos(pid: str, fotos_bytes: list[tuple[str, bytes]], fotos_rol: lis
         if datos is None:
             raise FileNotFoundError(pid)
         c = ruta.parent
+        c.mkdir(parents=True, exist_ok=True)  # pudo crearse en el otro equipo (Vercel o PC)
         nombres = list(datos.get("fotos") or [])
         roles = list(datos.get("fotos_rol") or [])
         roles += [""] * (len(nombres) - len(roles))
@@ -474,22 +470,13 @@ def todas() -> list[dict]:
 
 
 def _todas() -> list[dict]:
-    # Modo PC (computadora local): se leen las carpetas locales, rápido y sin Supabase.
-    # El modo nube/Vercel (remoto) sí consulta la nube, que es la fuente de allí.
-    if nube.remoto():
+    if nube.activa():
         salida = []
-        if PRENDAS.exists():
-            for c in sorted(PRENDAS.iterdir(), reverse=True):
-                if c.is_dir() and ID_OK.match(c.name):
-                    d = leer(c.name)
-                    if d:
-                        salida.append(d)
-        if not salida:
-            for clave, d in nube.doc_listar("prendas/"):
-                partes = clave.split("/")
-                if len(partes) == 3 and partes[2] == "prenda.json" and ID_OK.match(partes[1]) and isinstance(d, dict):
-                    d["id"] = partes[1]
-                    salida.append(d)
+        for clave, d in nube.doc_listar("prendas/"):
+            partes = clave.split("/")
+            if len(partes) == 3 and partes[2] == "prenda.json" and ID_OK.match(partes[1]) and isinstance(d, dict):
+                d["id"] = partes[1]
+                salida.append(d)
         return sorted(salida, key=lambda d: d["id"], reverse=True)
     if not PRENDAS.exists():
         return []

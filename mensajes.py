@@ -69,12 +69,14 @@ def leer_fila(texto: str) -> dict | None:
     """Fila de la bandeja «Karla /   / · Casaca Zara · talla M / Hola… / 7:22 am» → {comprador, titulo, vista, hora}."""
     lineas = [x.strip() for x in (texto or "").replace("\xa0", " ").split("\n")]
     lineas = [x for x in lineas if x]
+    if lineas and lineas[0] in ("No leído", "Unread"):
+        lineas = lineas[1:]
     if len(lineas) < 2:
         return None
     comprador = lineas[0]
     i = next((n for n, x in enumerate(lineas[1:], 1) if x.startswith("·")), None)
-    if i is None:
-        return None
+    if i is None:  # desde dic-2026 Facebook lista sin la prenda: el título se sabe recién al abrir el chat
+        return {"comprador": comprador, "titulo": "", "vista": lineas[1], "hora": lineas[2]} if len(lineas) == 3 else None
     titulo = lineas[i].lstrip("· ").strip()
     resto = lineas[i + 1:]
     vista = resto[0] if resto else ""
@@ -108,13 +110,25 @@ def guardar_estado(**datos) -> None:
         _guardar(ESTADO, e)
 
 
+def _firma(fila: dict) -> str:
+    return f"{fila.get('vista', '')}|{fila.get('hora', '')}"
+
+
+def titulo_conocido(fila: dict) -> str:
+    """Prenda de una fila que Facebook lista sin título: la de la única conversación guardada de ese comprador
+    con el mismo último mensaje y hora. '' si no se sabe (hay que abrir el chat)."""
+    iguales = [c["titulo"] for c in conversaciones().values()
+               if c["comprador"] == fila["comprador"] and c.get("firma") == _firma(fila)]
+    return iguales[0] if len(iguales) == 1 else ""
+
+
 def actualizar_fila(fila: dict, orden: int = 0) -> tuple[str, bool]:
     """Guarda lo que se ve en la bandeja. Devuelve (clave, cambió) — si cambió hay que abrir el chat."""
     k = clave(fila["comprador"], fila["titulo"])
     with almacen.candado(CONVERSACIONES):
         todas = conversaciones()
         c = todas.get(k) or {"comprador": fila["comprador"], "titulo": fila["titulo"], "mensajes": [], "creado": _ahora()}
-        firma = f"{fila.get('vista', '')}|{fila.get('hora', '')}"
+        firma = _firma(fila)
         cambio = c.get("firma") != firma or not c.get("leido_en")
         c.update(vista=fila.get("vista", ""), hora=fila.get("hora", ""), firma=firma, visto_en=_ahora(), orden=orden)
         todas[k] = c

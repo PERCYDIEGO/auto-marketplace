@@ -1435,6 +1435,68 @@ class MensajesTests(unittest.TestCase):
                              "vista": "Hola, ¿sigue disponible?", "hora": "7:22 am"})
         self.assertIsNone(self.m.leer_fila("Explorar todo"))
 
+    def test_fila_sin_prenda(self):
+        f = self.m.leer_fila("No leído\nZabeth\nTie es talla smoll\n5 de dic")
+        self.assertEqual(f, {"comprador": "Zabeth", "titulo": "", "vista": "Tie es talla smoll", "hora": "5 de dic"})
+
+    def _revisar(self, chats, max_abrir=8):
+        """revisar_mensajes con una bandeja sin prendas: chats = [(comprador, vista, prenda)]. Devuelve (abiertos, enviados)."""
+        import publicar_marketplace as pm
+        abiertos, enviados = [], []
+
+        class Bot:
+            def __init__(self, **_): pass
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def bandeja(self): return [{"comprador": c, "titulo": "", "vista": v, "hora": "9 de dic"} for c, v, _ in chats]
+            def abrir_chat(self, f):
+                f["titulo"] = next(t for c, v, t in chats if (c, v) == (f["comprador"], f["vista"]))
+                abiertos.append(f["titulo"])
+                return [f"Presionar Enter, Mensaje enviado jueves 21:59 por {f['comprador']}: {f['vista']}"]
+            def enviar_en_chat(self, f, texto): enviados.append((f["comprador"], f["titulo"], texto))
+            def etiquetas_abiertas(self, f): return []
+            def cerrar_chats(self): pass
+
+        with mock.patch.object(pm, "BotMarketplace", Bot), mock.patch.object(pm, "estado"), \
+                mock.patch.object(pm, "log"), mock.patch.object(pm.time, "sleep"):
+            pm.revisar_mensajes(max_abrir)
+        return abiertos, enviados
+
+    def test_dos_compradoras_con_el_mismo_nombre(self):
+        chats = [("Karen", "¿Talla?", "Vestido"), ("Karen", "SI", "Abrigo")]
+        self.assertEqual(self._revisar(chats)[0], ["Vestido", "Abrigo"])
+        self.assertEqual(self._revisar(chats)[0], [])  # sin novedades no se abre ninguna
+        k = self.m.clave("Karen", "Abrigo")
+        self.assertEqual(self.m.conversaciones()[k]["mensajes"][-1]["texto"], "SI")
+        self.m.encolar(k, "Hola")
+        self.assertEqual(self._revisar(chats)[1], [("Karen", "Abrigo", "Hola")])
+
+    def test_no_envia_si_no_sabe_cual_es(self):
+        self._revisar([("Karen", "SI", "Abrigo")])
+        k = self.m.clave("Karen", "Abrigo")
+        self.m.encolar(k, "Hola")
+        # Otra Karen sin identificar todavía: la respuesta espera
+        dos = [("Karen", "¿Precio?", "Abrigo"), ("Karen", "SI", "Abrigo")]
+        self.assertEqual(self._revisar(dos, max_abrir=0)[1], [])
+        self.assertEqual(self.m.salida()[0]["estado"], "pendiente")
+        # Mismo nombre y misma prenda: no se envía ni se mezclan los mensajes
+        self.assertEqual(self._revisar(dos)[1], [])
+        self.assertEqual(self.m.salida()[0]["estado"], "error")
+        self.assertEqual([x["texto"] for x in self.m.conversaciones()[k]["mensajes"]], ["SI"])
+
+    def test_con_nube_manda_la_nube_y_no_la_copia_de_la_pc(self):
+        pid = "20261222-120000-abc123"
+        nube = {"estado": "en_cola", "numero_prenda": 7}
+        with mock.patch.object(almacen, "PRENDAS", self.tmp), \
+                mock.patch.object(almacen.nube, "activa", return_value=True), \
+                mock.patch.object(almacen.nube, "doc_leer", return_value=nube), \
+                mock.patch.object(almacen.nube, "doc_listar", return_value=[(f"prendas/{pid}/prenda.json", dict(nube))]):
+            local = almacen.PRENDAS / pid / "prenda.json"
+            local.parent.mkdir(parents=True)
+            local.write_text('{"estado": "borrador"}', encoding="utf-8")
+            self.assertEqual(almacen.leer_json(local)["estado"], "en_cola")
+            self.assertEqual([d["estado"] for d in almacen._todas()], ["en_cola"])
+
     def test_avisos_de_facebook_no_son_mensajes(self):
         ms = self.m.leer_etiquetas([self.etiqueta("Ana", "Ana inició este chat."),
                                     self.etiqueta("Ana", "Ana está esperando tu respuesta."),

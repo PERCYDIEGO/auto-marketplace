@@ -263,14 +263,54 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
     try:
         with BotMarketplace(headless=True) as bot:
             filas = bot.bandeja()
+            for f in filas:
+                f["titulo"] = f["titulo"] or msj.titulo_conocido(f)
             claves, abiertas = set(), 0
-            for orden, f in enumerate(filas):
-                k, cambio = msj.actualizar_fila(f, orden)
-                claves.add(k)
-                hay_envios = bool(msj.pendientes(k))
-                if not hay_envios and (not cambio or abiertas >= max_abrir):
+            sin_abrir, repetidas = set(), set()  # compradores con un chat aún sin prenda · claves con dos chats iguales
+            # Primero las ya identificadas: así un chat nuevo nunca se mezcla con uno guardado.
+            for orden, f in sorted(enumerate(filas), key=lambda x: not x[1]["titulo"]):
+                conocida = bool(f["titulo"])
+                if conocida:
+                    k, cambio = msj.actualizar_fila(f, orden)
+                    claves.add(k)
+                    if not cambio:
+                        continue
+                if abiertas >= max_abrir:
+                    if not conocida:
+                        sin_abrir.add(f["comprador"])
                     continue
                 abiertas += 1
+                try:
+                    etiquetas = bot.abrir_chat(f)
+                except ErrorMarketplace as exc:
+                    log(f"   ✗ {f['comprador']}: {exc}")
+                    if not conocida:
+                        sin_abrir.add(f["comprador"])
+                    continue
+                if not conocida:
+                    k = msj.clave(f["comprador"], f["titulo"])
+                    if k in claves:
+                        # shortcut: dos compradores con el mismo nombre y prenda no se distinguen; separar por perfil si pasa seguido
+                        repetidas.add(k)
+                        log(f"   ✗ {f['comprador']}: hay dos conversaciones iguales de «{f['titulo']}». Míralas en Facebook.")
+                        continue
+                    msj.actualizar_fila(f, orden)
+                    claves.add(k)
+                msj.guardar_mensajes(k, msj.leer_etiquetas(etiquetas))
+                msj.confirmar_por_lectura(k)
+                bot.cerrar_chats()
+                time.sleep(random.uniform(1.5, 3))
+            for f in filas:
+                k = msj.clave(f["comprador"], f["titulo"])
+                if not f["titulo"] or not msj.pendientes(k):
+                    continue
+                if k in repetidas:
+                    for x in msj.pendientes(k):
+                        msj.marcar(x["id"], "error", "Hay dos conversaciones iguales: respóndela desde Facebook. No se envió.")
+                    continue
+                if f["comprador"] in sin_abrir:
+                    log(f"   · {f['comprador']}: falta identificar otro chat con ese nombre. Se envía en la próxima revisión.")
+                    continue
                 try:
                     msj.guardar_mensajes(k, msj.leer_etiquetas(bot.abrir_chat(f)))
                     msj.confirmar_por_lectura(k)
@@ -293,17 +333,15 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                         msj.marcar(x["id"], "error", str(exc))
                         log(f"   ✗ No se envió a {f['comprador']}: {exc}")
                     time.sleep(random.uniform(2, 4))
-                if hay_envios:
-                    try:
-                        msj.guardar_mensajes(k, msj.leer_etiquetas(bot.abrir_chat(f)))
-                        msj.confirmar_por_lectura(k)
-                    except ErrorMarketplace:
-                        pass
+                # El chat sigue abierto: se relee ahí, porque la fila ya cambió con tu respuesta.
+                msj.guardar_mensajes(k, msj.leer_etiquetas(bot.etiquetas_abiertas(f)))
+                msj.confirmar_por_lectura(k)
                 bot.cerrar_chats()
                 time.sleep(random.uniform(1.5, 3))
             # Respuestas a conversaciones que ya no están en la bandeja.
             for x in msj.pendientes():
-                if x["clave"] not in claves:
+                comprador = (msj.conversaciones().get(x["clave"]) or {}).get("comprador")
+                if x["clave"] not in claves and comprador not in sin_abrir:
                     msj.marcar(x["id"], "error", "La conversación ya no aparece en la bandeja de Marketplace. No se envió.")
         msj.guardar_estado(revisado=almacen.ahora(), error="")
         log(f"Mensajes: {len(filas)} conversación(es) revisadas, {enviados} respuesta(s) enviadas.")
