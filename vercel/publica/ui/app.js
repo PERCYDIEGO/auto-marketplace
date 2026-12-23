@@ -576,7 +576,7 @@ if (REMOTO) {
   $("abrir-monitor").hidden = true;
   $("monitor-en-pc").hidden = false;
 }
-function avisoVendedor() { const v = st.opciones?.config?.vendedor || {}; $("aviso-vendedor").hidden = !!(v.whatsapp && v.zona); }
+function avisoVendedor() { const v = st.opciones?.config?.vendedor || {}; $("aviso-vendedor").hidden = !!v.whatsapp; }
 
 /* ---------- inicio ---------- */
 limpiar();

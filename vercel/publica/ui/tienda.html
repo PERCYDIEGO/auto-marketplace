@@ -54,6 +54,7 @@
       <p class="precio">S/ {{ prenda.precio }}</p>
       <p class="meta">{{ medida(prenda) }}</p>
       {% if prenda.estado_prenda %}<p class="meta">{{ prenda.estado_prenda }}</p>{% endif %}
+      <p class="meta">Entrega solo por delivery</p>
       {{ contacto(prenda, 'btn') }}
       {% if contactos[prenda.id] and contactos[prenda.id].ayuda %}<p class="meta ayuda">{{ contactos[prenda.id].ayuda }}</p>{% endif %}
       <a class="volver" href="{{ url_for('tienda') }}#prendas">Ver todas las prendas</a>
@@ -119,7 +120,7 @@
         <li><b>Elige tu prenda</b>Mira la talla, el color y el precio.</li>
         {% if whatsapp %}<li><b>Escríbenos por WhatsApp</b>El mensaje sale listo con la prenda que elegiste.</li>
         {% else %}<li><b>Escríbele a la vendedora</b>Abre el enlace de la prenda y pregúntale por ella.</li>{% endif %}
-        <li><b>Coordina el pago y la entrega</b>Lo acuerdas con la vendedora{{ ' en el mismo chat' if whatsapp }}.</li>
+        <li><b>Recíbela por delivery</b>Coordinas el pago y la dirección con la vendedora{{ ' en el mismo chat' if whatsapp }}.</li>
       </ol>
     </div>
   </section>

@@ -287,8 +287,8 @@ def _render_tienda(tarjetas=(), prenda=None, vendedor=("", ""), error="", estado
     imagen = (url_for("foto_publica", pid=destacada["id"], nombre=destacada["fotos"][0], _external=True)
               if destacada else url_for("ui", archivo="icon-180.png", _external=True))
     encabezado = error or (prenda["nombre"] if prenda else catalogo.titular(tarjetas))
-    introduccion = ("Elige una prenda y pregunta por ella. Te respondemos por WhatsApp." if whatsapp
-                    else "Elige una prenda y pregunta por ella antes de comprar.")
+    introduccion = ("Elige una prenda y pregunta por ella por WhatsApp. Te la enviamos por delivery." if whatsapp
+                    else "Elige una prenda y pregunta por ella antes de comprar. Te la enviamos por delivery.")
     descripcion = error or (_descripcion_prenda(prenda) if prenda else introduccion)
     canonica = (url_for("prenda_publica", pid=prenda["id"], _external=True) if prenda
                 else url_for("tienda", _external=True))
