@@ -15,7 +15,8 @@ import re
 import subprocess
 import sys
 import time
-from datetime import timedelta
+from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -23,6 +24,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, send_from
 
 import almacen
 import catalogo
+import catalogo_pdf
 import ia
 import fichas_ui
 import fotos as fotos_mod
@@ -62,13 +64,15 @@ app.json.ensure_ascii = False
 if nube.remoto():
     app.secret_key = os.environ["AM_SECRETO"]  # firma la cookie de sesión
     app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                      PERMANENT_SESSION_LIFETIME=timedelta(days=30))
+                      PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+                      # Renovar la cookie en cada respuesta (Vary: Cookie) anulaba la caché de las fotos.
+                      SESSION_REFRESH_EACH_REQUEST=False)
 CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(",") if c.strip()}
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
 LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/manifest.json", "/service-worker.js")
 RUTAS_VENDEDORA = {
-    "GET": {"/vender", "/api/catalogo", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
+    "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
             "/manifest.json", "/service-worker.js", "/salir"},
     "POST": {"/api/catalogo/<pid>", "/salir"},
 }
@@ -88,6 +92,10 @@ def _solo_local():
     Siempre: un POST tiene que venir de esta misma web (evita que otra página mande publicar)."""
     if nube.remoto():
         inicio = _inicio_sesion(session.get("correo"))
+        # Una renovación al día: quien la usa a diario no vuelve a ingresar, y las fotos conservan su caché.
+        hoy = almacen.ya().date().isoformat()
+        if inicio != "/entrar" and request.path.startswith("/api/") and session.get("dia") != hoy:
+            session["dia"] = hoy
         if inicio == "/vender":
             ruta = request.url_rule.rule if request.url_rule else request.path
             if ruta not in RUTAS_VENDEDORA.get(request.method, ()):
@@ -485,6 +493,8 @@ def api_editar(pid: str):
                 x.setdefault("precios", []).append({"fecha": almacen.ahora(), "de": antes, "a": f["precio"], "fuente": "ficha"})
         d = almacen.actualizar(pid, cambio)
     elif accion == "cola":
+        if actual.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         errores = validar(actual.get("ficha") or {})
         if errores:
             return _error(" ".join(errores))
@@ -539,6 +549,8 @@ def api_inventario():
             debate = d.get("debate_precio") or {}
             if revision["firma"] and debate.get("firma") == revision["firma"]:
                 revision["debate"] = debate
+            elif debate:
+                revision["debate_viejo"] = debate
             r["revision_precio"] = revision
         salida.append(r)
     import mercado
@@ -593,8 +605,8 @@ def api_debate_precio(pid: str):
     if not d or d.get("estado") not in ("borrador", "error"):
         return _error("La prenda debe estar pendiente de aprobación.", 409)
     rev = fuentes(d)
-    if not rev["firma"] or rev["estimado"]:
-        return _error("Busca comparables vigentes antes de pedir el debate.", 409)
+    if not rev["puede_opinar"]:
+        return _error("Hacen falta 3 anuncios vigentes de Marketplace para pedir una opinión.", 409)
     if corriendo():
         return _error("Hay una revisión en curso. Espera a que termine.", 409)
     if not _lanzar(["--debate-precio", "--ids", pid]):
@@ -626,6 +638,30 @@ def api_catalogo():
                     "vendidas": [catalogo.tarjeta(d) for d in prendas if catalogo.vendida_reciente(d)],
                     "rol": rol, "remoto": remoto})
     resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/api/catalogo.pdf")
+def api_catalogo_pdf():
+    seleccion = request.args.get("ids")
+    ids = {pid.strip() for pid in seleccion.split(",")} if seleccion is not None else None
+    prendas = [d for d in almacen.todas() if catalogo.vendible(d) and (ids is None or d["id"] in ids)]
+    cfg = almacen.config()
+    marca = str(cfg.get("marca") or "").strip()
+    vendedor = cfg.get("vendedor") or {}
+    contacto = " · ".join(filter(None, (str(vendedor.get(campo) or "").strip()
+                                        for campo in ("whatsapp", "zona"))))
+    try:
+        pdf, omitidas = catalogo_pdf.generar(prendas, marca, contacto)
+    except ValueError as e:
+        resp, codigo = _error(str(e), 422)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, codigo
+    marca_archivo = re.sub(r"[^a-z0-9]", "", marca.lower())
+    nombre = f"catalogo-{marca_archivo}.pdf" if marca_archivo else "catalogo.pdf"
+    resp = send_file(BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=nombre)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Omitidas"] = str(omitidas)
     return resp
 
 
@@ -703,6 +739,8 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     """Valida y registra la aprobación dentro del candado de la ficha."""
     if d.get("estado") not in ("borrador", "error"):
         raise RechazoAprobacion("Esta prenda ya fue aprobada.")
+    if d.get("posible_duplicado"):
+        raise RechazoAprobacion("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
     v = cuerpo.get("precio")
     if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
         raise RechazoAprobacion("Escribe el precio en soles, solo números enteros.")
@@ -733,9 +771,9 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     rev = fuentes(d)
     firma = rev["firma"]
     if not firma:
-        raise RechazoAprobacion("Faltan fuentes vigentes para aprobar el precio. Busca anuncios comparables primero.", 409)
+        raise RechazoAprobacion("Busca anuncios vigentes antes de aprobar el precio.", 409)
     if firma != cuerpo.get("fuentes") or fuentes({**d, "ficha": f})["firma"] != firma:
-        raise RechazoAprobacion("Las fuentes o la prenda cambiaron. Vuelve a revisar los enlaces antes de aprobar.", 409)
+        raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
     actuales = almacen.aprobaciones(d, f)
     if any(str(x.get("dispositivo_id")) == dispositivo for x in actuales):
         raise RechazoAprobacion("Este celular ya aprobó esta prenda. Falta otro celular distinto.", 409)
@@ -785,6 +823,56 @@ def api_inventario_accion(pid: str):
         almacen.actualizar(pid, lambda x: x.update(descuento=n, precio_manual=False))
         precios.sincronizar()
         d = almacen.leer(pid)
+    elif accion == "costo":
+        v = cuerpo.get("costo")
+        if "costo" not in cuerpo or (v not in (None, "") and (type(v) is not int or not 0 <= v <= 99999)):
+            return _error("Escribe el costo en soles, solo números enteros (0 a 99 999), o déjalo vacío.")
+        if v in (None, ""):
+            d = almacen.actualizar(pid, lambda x: x.pop("costo", None))
+        else:
+            d = almacen.actualizar(pid, lambda x: x.update(costo=v))
+    elif accion == "marca":
+        import mercado
+        import precios
+        confirmada = cuerpo.get("confirmada")
+        if type(confirmada) is not bool:
+            return _error("Indica si confirmas la marca.")
+
+        def guardar_marca(actual):
+            if actual.get("estado") not in ("borrador", "error"):
+                raise RechazoAprobacion("La marca se confirma antes de aprobar.", 409)
+            marca = mercado.marca_de(actual)
+            if confirmada and marca:
+                actual["marca_confirmada"] = marca
+            else:
+                actual.pop("marca_confirmada", None)
+
+        try:
+            almacen.actualizar(pid, guardar_marca)
+        except RechazoAprobacion as exc:
+            return _error(str(exc), exc.codigo)
+        precios.sincronizar()
+        d = almacen.leer(pid)
+    elif accion in ("ya_publicada", "es_otra"):
+        def resolver_duplicado(actual):
+            duplicado = actual.pop("posible_duplicado", None)
+            if not duplicado:
+                raise RechazoAprobacion("Esta prenda no tiene un posible duplicado pendiente.", 409)
+            if accion == "ya_publicada":
+                if "cuenta_fb" in duplicado:
+                    actual["cuenta_fb"] = duplicado["cuenta_fb"]
+                almacen.cambiar_estado(actual, "publicado", "Confirmada en Marketplace", publicado=almacen.ahora())
+            else:
+                actual["duplicado_descartado"] = duplicado["titulo"]
+                if almacen.puede_publicar(actual):
+                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por 2 celulares distintos")
+                else:
+                    almacen.cambiar_estado(actual, "borrador", "por aprobar")
+
+        try:
+            d = almacen.actualizar(pid, resolver_duplicado)
+        except RechazoAprobacion as exc:
+            return _error(str(exc), exc.codigo)
     elif accion == "precio":
         v = cuerpo.get("precio")
         if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
@@ -836,6 +924,8 @@ def api_inventario_accion(pid: str):
         # Se guarda como descartada (no se borra) para que Drive no la vuelva a traer.
         d = almacen.poner_estado(pid, "descartado", "descartada", estado_previo=estado)
     elif accion == "publicar":
+        if d.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if estado not in ("borrador", "error"):
             return _error("Esta prenda ya está en la cola o publicada.")
         if not almacen.puede_publicar(d):
@@ -852,6 +942,8 @@ def api_inventario_accion(pid: str):
         except RechazoAprobacion as exc:
             return _error(str(exc), exc.codigo)
     elif accion == "republicar":
+        if d.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if estado != "vendido":
             return _error("Solo las vendidas se pueden publicar de nuevo.")
         d = almacen.poner_estado(pid, "en_cola", "para publicar de nuevo", vendido=None, url="")
@@ -902,7 +994,7 @@ def api_publicar():
         config_actual = almacen.config()
         if nube.remoto():
             pc = _pc()
-            ok = bool(pc.get("conectada") and pc.get("facebook") and monitor_sesion.cuenta_id(config_actual))
+            ok = bool(pc.get("conectada") and pc.get("facebook"))
             motivo = "La PC o la cuenta administrada por el Monitor no están disponibles."
         else:
             ok, motivo = monitor_sesion.verificar(config_actual)
@@ -941,6 +1033,8 @@ def api_publicar():
     if modo not in ("login", "revisar"):
         objetivos = ([almacen.leer(i) for i in ids] if ids
                      else [p for p in almacen.todas() if p.get("estado") == "en_cola"])
+        if any(p and p.get("posible_duplicado") for p in objetivos):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         bloqueadas = [p for p in objetivos if p and not almacen.puede_publicar(p)]
         if bloqueadas:
             for p in bloqueadas:
@@ -949,6 +1043,8 @@ def api_publicar():
             return _error("No se puede publicar: " + _falta_aprobaciones(bloqueadas[0]), 409)
     if modo == "revisar":
         prenda = almacen.leer(ids[0])
+        if prenda and prenda.get("posible_duplicado"):
+            return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if not prenda or not almacen.puede_publicar(prenda):
             return _error("La revisión en Facebook requiere un precio con fuentes y dos aprobaciones.", 409)
     if not _lanzar(args, consola=True):
@@ -986,9 +1082,13 @@ def api_ml_verificar():
 
 @app.post("/api/config")
 def api_config():
-    cuerpo = request.get_json(silent=True) or {}
+    enviado = request.get_json(silent=True) or {}
+    cuerpo = enviado
 
     def cambio(c: dict) -> None:
+        # La pantalla puede enviar solo lo que cambió: lo que falta conserva su valor.
+        ml = c.get("mercado_libre") or {}
+        cuerpo = {**c, **{f"mercado_libre_{k}": ml.get(k) for k in ("activo", "cookies", "token")}, **enviado}
         v = cuerpo.get("vendedor") or {}
         c["vendedor"] = {
             "nombre": str(v.get("nombre") or "").strip()[:60],
@@ -1055,7 +1155,7 @@ def _lanzar_mensajes() -> bool:
 def _quizas_revisar() -> None:
     """Mientras alguna página está abierta: revisa cada 10 min (en horario) y envía en cuanto hay respuestas."""
     import mensajes as msj
-    if msj.pendientes() or msj.toca_revisar(almacen.config()):
+    if msj.toca_enviar() or msj.toca_revisar(almacen.config()):
         _lanzar_mensajes()
 
 

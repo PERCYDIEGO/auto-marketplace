@@ -106,6 +106,11 @@ class ApiTests(unittest.TestCase):
         import app as modulo
         self.app = modulo
         self.c = modulo.app.test_client()
+        # Cada prueba dice en el cuerpo qué administrador aprueba; la sesión real se prueba en test_solo_dos_admins_aprueban.
+        self.admin_real = modulo._admin
+        simulado = mock.patch.object(modulo, "_admin", lambda: (modulo.request.get_json(silent=True) or {}).get("admin", ""))
+        simulado.start()
+        self.parches.append(simulado)
 
     def tearDown(self):
         for p in self.parches:
@@ -120,7 +125,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.get_json())
         p = r.get_json()["prenda"]
         self.assertEqual(p["estado"], "borrador")
-        self.assertIn("2 aprobaciones", p["detalle"])
+        self.assertIn("2 administradores", p["detalle"])
         foto_resp = self.c.get(p["fotos"][0])
         self.assertEqual(foto_resp.status_code, 200)
         foto_resp.close()
@@ -196,7 +201,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.c.post(url, json={"accion": "aprobar", "titulo": "Vestido", "precio": 9.5}).status_code, 400)
         base = {"accion": "aprobar", "titulo": "Vestido Guess negro", "precio": "120",
                 "descripcion": "Vestido Guess negro nuevo. Precio: S/ 120"}
-        self.assertEqual(self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"}).status_code, 409)
+        self.assertEqual(self.c.post(url, json={**base, "admin": "admin-uno"}).status_code, 409)
         import mercado
         from revision_precio import debatir, fuentes
 
@@ -222,8 +227,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(informe["opiniones"]), 3)
         self.assertIn("más cercanos", llamar.call_args_list[1].args[1])
         self.assertIn("centro del rango", llamar.call_args_list[2].args[1])
-        self.assertEqual(self.c.post(url, json={**base, "fuentes": "viejas", "dispositivo_id": "celular-uno-123"}).status_code, 409)
-        r = self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"})
+        self.assertEqual(self.c.post(url, json={**base, "fuentes": "viejas", "admin": "admin-uno"}).status_code, 409)
+        r = self.c.post(url, json={**base, "admin": "admin-uno"})
         p = r.get_json()["prenda"]
         self.assertEqual(r.status_code, 200)
         self.assertEqual(p["estado"], "borrador")
@@ -232,8 +237,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(p["ficha"]["titulo"], "Vestido Guess negro")
         self.assertEqual(p["ficha"]["precio"], 120)
         self.assertIn("S/ 120", p["ficha"]["descripcion"])
-        self.assertEqual(self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"}).status_code, 409)
-        r = self.c.post(url, json={**base, "dispositivo_id": "celular-dos-456"})
+        self.assertEqual(self.c.post(url, json={**base, "admin": "admin-uno"}).status_code, 409)
+        r = self.c.post(url, json={**base, "admin": "admin-dos"})
         p = r.get_json()["prenda"]
         self.assertEqual(p["estado"], "en_cola")
         self.assertEqual(p["aprobaciones"], 2)
@@ -262,7 +267,7 @@ class ApiTests(unittest.TestCase):
         pid = almacen.crear("Vestido Zara negro", f, [("01.jpg", _jpeg())])["id"]
         inventario = f"/api/inventario/{pid}"
         venta = f"/api/catalogo/{pid}"
-        aprobado = {"accion": "aprobar", "precio": 100, "dispositivo_id": "celular-uno"}
+        aprobado = {"accion": "aprobar", "precio": 100, "admin": "admin-uno"}
         partes = {"gancho": "  Mira   este vestido. ", "beneficio": "Está nuevo.", "pregunta": "¿Te lo separo?"}
         d = almacen.actualizar(pid, lambda x: x.update(mercado={"consulta": mercado.consulta_de(x),
                                                                "fecha": almacen.ahora(), "muestras": []}))
@@ -294,7 +299,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json()["prenda"]["speech"]["gancho"], "Mira este vestido.")
         self.assertEqual(self.c.post(inventario, json=aprobado).status_code, 409)
-        r = self.c.post(inventario, json={**aprobado, "dispositivo_id": "celular-dos"})
+        r = self.c.post(inventario, json={**aprobado, "admin": "admin-dos"})
         self.assertEqual(r.get_json()["prenda"]["estado"], "en_cola")
         self.assertTrue(all(a["estimado"] for a in almacen.leer(pid)["aprobaciones"]))
 
@@ -465,7 +470,7 @@ class ApiTests(unittest.TestCase):
         f = ficha.generar("vestido negro talla M a 100 soles")
         d = almacen.crear("Vestido negro", f, [])
         pid = d["id"]
-        aprobaciones = [{"huella": almacen.huella_ficha(f), "dispositivo_id": "celular-uno"}]
+        aprobaciones = [{"huella": almacen.huella_ficha(f), "admin": "admin-uno"}]
         almacen.poner_estado(pid, "publicado", aprobaciones=aprobaciones)
         url = f"/api/inventario/{pid}"
         for invalido in (True, -1, 100000, 12.5, "12"):
@@ -510,8 +515,8 @@ class ApiTests(unittest.TestCase):
 
         def preparar(d):
             d["mercado"] = {"consulta": mercado.consulta_de(d), "fecha": almacen.ahora()}
-            d["aprobaciones"] = [{"dispositivo_id": dev, "huella": almacen.huella_ficha(d["ficha"]),
-                                  "fuentes": fuentes(d)["firma"]} for dev in ("celular-uno", "celular-dos")]
+            d["aprobaciones"] = [{"admin": dev, "huella": almacen.huella_ficha(d["ficha"]),
+                                  "fuentes": fuentes(d)["firma"]} for dev in ("admin-uno", "admin-dos")]
             d["estado"] = "en_cola"
 
         d = almacen.actualizar(pid, preparar)
@@ -554,6 +559,41 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("posible_duplicado", actual)
         self.assertEqual(self.c.post(url, json={"accion": "ya_publicada"}).status_code, 409)
 
+    def test_solo_dos_admins_aprueban(self):
+        import mercado
+        from revision_precio import fuentes
+        f = ficha.generar("vestido Zara negro talla M a 100 soles")
+        pid = almacen.crear("Vestido Zara negro", f, [("01.jpg", _jpeg())])["id"]
+        d = almacen.actualizar(pid, lambda x: x.update(mercado={"consulta": mercado.consulta_de(x), "fecha": almacen.ahora(), "muestras": []}))
+        firma = fuentes(d)["firma"]
+        # Aprobación de antes, por celular: ya no cuenta.
+        almacen.actualizar(pid, lambda x: x.update(aprobaciones=[
+            {"dispositivo_id": "celular-uno", "huella": almacen.huella_ficha(x["ficha"]), "fuentes": firma}]))
+
+        def aprobar(correo, celular):
+            with self.app.app.test_client() as c:
+                with c.session_transaction() as sesion:
+                    if correo:
+                        sesion["correo"] = correo
+                return c.post(f"/api/inventario/{pid}", json={"accion": "aprobar", "precio": 100, "fuentes": firma,
+                                                              "dispositivo_id": celular, "admin": "inventado"})
+
+        with mock.patch.object(self.app, "_admin", self.admin_real), \
+                mock.patch.object(self.app.nube, "remoto", return_value=True), \
+                mock.patch.object(self.app, "CORREOS", {"a", "b"}), \
+                mock.patch.object(self.app, "VENDEDORAS", {"v"}), \
+                mock.patch.dict(self.app.app.config, SECRET_KEY=os.urandom(16)):
+            self.assertEqual(aprobar("", "c1").status_code, 401)
+            self.assertEqual(aprobar("v", "c1").status_code, 403)
+            r = aprobar("a", "c1").get_json()["prenda"]
+            self.assertEqual((r["aprobaciones"], r["estado"], r["aprobada_por_mi"]), (1, "borrador", True))
+            self.assertEqual(aprobar("a", "c2").status_code, 409)  # mismo admin desde otro celular
+            self.assertEqual(aprobar("b", "c1").get_json()["prenda"]["estado"], "en_cola")  # otro admin, mismo celular
+            self.assertTrue(almacen.puede_publicar(almacen.leer(pid)))
+            almacen.poner_estado(pid, "borrador", aprobaciones=[])
+            with mock.patch.object(self.app.nube, "remoto", return_value=False):  # panel de la PC, sin cuentas
+                self.assertEqual(aprobar("", "c1").status_code, 403)
+
     def test_aprobaciones_simultaneas_y_validacion_final(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
@@ -582,10 +622,10 @@ class ApiTests(unittest.TestCase):
                 barrera.wait()
                 with self.app.app.test_client() as c:
                     return c.post(url, json={"accion": "aprobar", "precio": 100,
-                                  "fuentes": firma, "dispositivo_id": device}).status_code
+                                  "fuentes": firma, "admin": device}).status_code
 
             with ThreadPoolExecutor(max_workers=2) as ejecutor:
-                self.assertEqual(list(ejecutor.map(confirmar, ("celular-uno", "celular-dos"))), [200, 200])
+                self.assertEqual(list(ejecutor.map(confirmar, ("admin-uno", "admin-dos"))), [200, 200])
             self.assertTrue(almacen.puede_publicar(almacen.leer(pid)))
             self.assertEqual(self.c.post("/api/publicar", json=publicacion).status_code, 200)
             lanzar.assert_called_once()

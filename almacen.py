@@ -84,16 +84,16 @@ def aprobaciones(d: dict, ficha: dict | None = None) -> list[dict]:
             continue
         if firma and item.get("fuentes") != firma:
             continue
-        dispositivo = str(item.get("dispositivo_id") or "").strip()
-        if not dispositivo or dispositivo in vistos:
+        admin = str(item.get("admin") or "").strip()
+        if not admin or admin in vistos:
             continue
-        vistos.add(dispositivo)
+        vistos.add(admin)
         salida.append(item)
     return salida
 
 
 def puede_publicar(d: dict) -> bool:
-    """Solo dos dispositivos distintos pueden habilitar la publicación."""
+    """Solo dos administradores distintos pueden habilitar la publicación."""
     return len(aprobaciones(d)) >= APROBACIONES_REQUERIDAS
 
 

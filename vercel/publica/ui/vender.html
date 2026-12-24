@@ -3,18 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Vender · Auto Marketplace</title>
+<title>Vender · ModaStore</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<script src="/ui/tema.js?v=20261222vender1"></script>
-<link rel="stylesheet" href="/ui/estilo.css?v=20261222vender1">
+<script src="/ui/tema.js?v=20261223modastore4"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261223modastore4">
 <script async src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-<script defer src="/ui/vender.js?v=20261222vender1"></script>
+<script defer src="/ui/vender.js?v=20261223modastore4"></script>
 </head>
 <body class="vd-pagina">
 <header class="vd-cabecera">
-  <div><h1>Vender</h1><p id="vd-cantidad" aria-live="polite"></p></div>
+  <div><small>ModaStore</small><h1>Vender</h1><p id="vd-cantidad" aria-live="polite"></p></div>
+  <button id="vd-pdf" class="btn" type="button" hidden><i class="ph ph-file-pdf" aria-hidden="true"></i><span>Catálogo PDF</span></button>
   <a id="vd-inventario" class="btn btn-ghost" href="/inventario" hidden>Inventario</a>
   <form id="vd-salir" method="post" action="/salir" hidden><button class="btn btn-ghost">Salir</button></form>
   <div class="tema-control" id="tema"><button type="button" aria-label="Cambiar tema" aria-controls="temas-panel" aria-expanded="false"><span aria-hidden="true">☀</span></button><div class="temas-panel" id="temas-panel" role="group" aria-label="Temas" hidden></div></div>

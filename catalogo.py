@@ -29,15 +29,15 @@ def vendible(d: dict) -> bool:
     if estado not in ("en_cola", "publicando", "error") or not d.get("aprobado"):
         return False
     huella = almacen.huella_ficha(f)
-    dispositivos = set()
+    admins = set()
     for item in d.get("aprobaciones") or []:
         if not isinstance(item, dict) or item.get("huella") != huella:
             return False
-        dispositivo = str(item.get("dispositivo_id") or "").strip()
-        if not dispositivo or dispositivo in dispositivos:
+        admin = str(item.get("admin") or "").strip()
+        if not admin or admin in admins:
             return False
-        dispositivos.add(dispositivo)
-    return len(dispositivos) >= almacen.APROBACIONES_REQUERIDAS
+        admins.add(admin)
+    return len(admins) >= almacen.APROBACIONES_REQUERIDAS
 
 
 def vendida_reciente(d: dict) -> bool:

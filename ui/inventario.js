@@ -25,20 +25,6 @@ function toast(msg, icon = "check-circle", accion = null) {
   $("toasts").append(t);
 }
 const REMOTO = !["127.0.0.1", "localhost"].includes(location.hostname);
-const DISPOSITIVO_KEY = "auto-marketplace-dispositivo-id";
-function dispositivoId() {
-  try {
-    let id = localStorage.getItem(DISPOSITIVO_KEY);
-    if (!id) {
-      id = globalThis.crypto?.randomUUID?.() ||
-        ("cel-" + Math.random().toString(36).slice(2) + Date.now().toString(36));
-      localStorage.setItem(DISPOSITIVO_KEY, id);
-    }
-    return id;
-  } catch {
-    return null;
-  }
-}
 async function api(url, cuerpo) {
   const op = cuerpo === undefined ? { cache: "no-store" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
@@ -270,7 +256,8 @@ function precioFueraRango(precio, sug) {
 
 function textoAprobar(p, precio) {
   if (!p.revision_precio?.firma) return "Primero busca anuncios";
-  const verbo = p.aprobaciones ? "Confirmar" : "Aprobar";
+  if (p.aprobada_por_mi && Number(precio) === Number(p.ficha.precio)) return "Ya la aprobaste";
+  const verbo = p.aprobaciones ? "Aprobar" : "Aprobar";
   return precio > 0 ? `${verbo} a ${soles(precio)}` : verbo;
 }
 
@@ -406,7 +393,7 @@ function filaAprobar(p) {
         <div class="ops ap-ops-principal">
           ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${!p.revision_precio?.firma || st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
           <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
-          ${duplicado ? "" : `<p class="hint aprobacion-paso">${p.aprobaciones ? "Falta aprobar en otro celular distinto" : "Falta aprobar en 2 celulares"}</p>`}
+          ${duplicado ? "" : `<p class="hint aprobacion-paso">${p.aprobada_por_mi ? "El otro administrador ya la aprobó. Falta la tuya." : (p.aprobaciones ? "Falta el otro administrador" : "Deben aprobarla 2 administradores")}</p>`}
         </div>
         <details class="ap-desc" data-desc="${id}">
           <summary><i class="ph ph-text-align-left" aria-hidden="true"></i>Descripción <small>(se publica así · toca para revisar)</small></summary>
@@ -915,8 +902,6 @@ async function aprobar(id, btn) {
   const b = st.borradores[id] ||= {};
   if (b.descuento !== undefined) return guardarCampoPrecio($(`ap-dc-${id}`), "descuento");
   if (b.costo !== undefined) return guardarCampoPrecio($(`ap-costo-${id}`), "costo");
-  const dispositivo = dispositivoId();
-  if (!dispositivo) { toast("Habilita el almacenamiento de este navegador para registrar la aprobación.", "warning"); return; }
   const firma = p.revision_precio?.firma;
   if (!firma) { toast("Busca anuncios vigentes antes de aprobar.", "warning"); return; }
   const val = k => document.querySelector(`[data-ap="${k}"][data-id="${id}"]`)?.value ?? "";
@@ -939,11 +924,11 @@ async function aprobar(id, btn) {
   ocupado(btn, true);
   try {
     const speech = st.borradores[id]?.speech;
-    const { prenda } = await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion"), dispositivo_id: dispositivo, fuentes: firma,
+    const { prenda } = await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion"), fuentes: firma,
       ...(speech ? { speech } : {}) });
     delete st.borradores[id];
     const hora = new Date().getHours(), fuera = hora < 8 || hora >= 21;
-    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Continúa desde otro celular.`
+    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Falta el otro administrador.`
       : `Aprobada a ${soles(precio)}. ` + (fuera ? "Sube sola a Marketplace mañana desde las 8:00 a. m."
       : window.PC_APAGADA ? "Subirá a Marketplace cuando tu PC esté prendida." : "Sube sola a Marketplace en unos minutos."), "check-circle",
       { texto: "Deshacer", fn: () => accion(id, "desaprobar").catch(err => toast(err.message, "warning")) });

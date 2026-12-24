@@ -332,7 +332,7 @@ $("a-cola").onclick = () => guardar(true);
 $("a-borrador").onclick = () => guardar(false);
 $("a-cancelar").onclick = limpiar;
 
-if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js?v=20261222vender1").catch(() => {}));
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js?v=20261222catalogo1").catch(() => {}));
 
 function editar(p) {
   limpiar();
@@ -495,15 +495,15 @@ let cuentaMonitorEditada = false;
 function pintarConexion() {
   const id = $("aj-monitor-cuenta").value;
   const estado = st.opciones?.monitor_estado;
-  const guardada = st.opciones?.config?.monitor?.cuenta;
+  const monitor = st.opciones?.config?.monitor;
   const cuentas = st.opciones?.monitor_cuentas || [];
   const cuenta = cuentas.find(c => String(c.id) === id);
   let mensaje = "Esta cuenta no tiene una sesión disponible.";
   if (st.cargandoMonitor) mensaje = "Consultando cuentas del Monitor…";
   else if (st.errorMonitor) mensaje = st.errorMonitor;
-  else if (!id && guardada && !cuentas.some(c => String(c.id) === guardada)) {
-    mensaje = `La cuenta guardada (${guardada}) no tiene sesión activa. Elige una disponible.`;
-  } else if (!id) mensaje = "Conecta una cuenta desde el Monitor para buscar precios y publicar.";
+  else if (!id) mensaje = estado?.automatica && monitor?.activo && !monitor.cuenta
+    ? estado.texto
+    : "Se elegirá una cuenta que funcione y tenga permiso de publicar.";
   else if (estado?.cuenta === id) mensaje = estado.texto;
   else if (cuenta) mensaje = "Sesión reportada como activa. Se volverá a validar antes de publicar.";
   $("aj-monitor-estado").textContent = mensaje;
@@ -514,9 +514,13 @@ function pintarMonitor() {
   const cuentas = st.opciones?.monitor_cuentas || [];
   const sel = $("aj-monitor-cuenta");
   const configurada = st.opciones?.config?.monitor?.cuenta || "";
-  sel.replaceChildren(new Option("Sin cuenta conectada", ""));
+  sel.replaceChildren(new Option("Automática (la que funcione)", ""));
   for (const cuenta of cuentas) sel.add(new Option(cuenta.nombre || cuenta.id, cuenta.id));
-  sel.value = cuentas.some(c => String(c.id) === configurada) ? configurada : "";
+  if (configurada && !cuentas.some(c => String(c.id) === configurada)) {
+    const nombre = st.opciones?.monitor_estado?.nombre || configurada;
+    sel.add(new Option(`${nombre} (no disponible)`, configurada));
+  }
+  sel.value = configurada;
   cuentaMonitorEditada = false;
   pintarConexion();
 }
@@ -530,14 +534,15 @@ $("aj-monitor-cuenta").addEventListener("change", () => {
 $("aj-form").addEventListener("submit", async e => {
   e.preventDefault();
   if (st.cargandoMonitor || st.errorMonitor || !st.opciones) return;
-  if (!cuentaMonitorEditada) {
+  const activarAutomatica = !$("aj-monitor-cuenta").value && !st.opciones.config?.monitor?.activo;
+  if (!cuentaMonitorEditada && !activarAutomatica) {
     $("ajustes").close();
     return;
   }
   ocupado($("aj-guardar"), true);
   try {
     const r_ia = await api("/api/config", {
-      monitor_activo: !!$("aj-monitor-cuenta").value,
+      monitor_activo: true,
       monitor_cuenta: $("aj-monitor-cuenta").value,
     });
     st.opciones.config = r_ia.config; $("ajustes").close(); toast("Ajustes guardados.");

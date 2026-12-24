@@ -195,16 +195,21 @@ def _error(msg: str, codigo: int = 400):
     return jsonify({"ok": False, "error": msg}), codigo
 
 
-def _dispositivo_id(cuerpo: dict) -> str:
-    """ID opaco persistido por cada navegador/celular en localStorage."""
-    valor = str((cuerpo or {}).get("dispositivo_id") or "").strip()
-    return re.sub(r"[^A-Za-z0-9._:-]", "", valor)[:128]
+def _admin() -> str:
+    """Correo del administrador que inició sesión; '' si no lo es (el panel de la PC no tiene cuentas)."""
+    correo = session.get("correo") or ""
+    return correo if correo in CORREOS else ""
+
+
+def _resumen(d: dict) -> dict:
+    yo = _admin()
+    return {**fichas_ui.resumen(d), "aprobada_por_mi": bool(yo) and any(a["admin"] == yo for a in almacen.aprobaciones(d))}
 
 
 def _falta_aprobaciones(d: dict) -> str:
     n = len(almacen.aprobaciones(d))
-    return (f"Faltan {almacen.APROBACIONES_REQUERIDAS - n} aprobación(es) desde "
-            "celulares distintos antes de publicar.")
+    return (f"Faltan {almacen.APROBACIONES_REQUERIDAS - n} aprobación(es) de "
+            "administradores distintos antes de publicar.")
 
 
 # ------------------------------------------------------------------ páginas
@@ -376,7 +381,7 @@ def api_prendas():
     precios.sincronizar()  # mismo precio que en el Inventario
     salida = []
     for d in almacen.todas():
-        salida.append(fichas_ui.resumen(d))
+        salida.append(_resumen(d))
     return jsonify({"ok": True, "prendas": salida, "publicador": corriendo(), "publicadas_hoy": almacen.publicadas_hoy(),
                     "facebook": _sesion_guardada()})
 
@@ -453,8 +458,8 @@ def api_crear():
         d = almacen.actualizar(d["id"], lambda x: x.update(precio_manual=True))
     if request.form.get("cola") == "1":
         d = almacen.actualizar(d["id"], lambda x: x.update(
-            detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos."))
-    return jsonify({"ok": True, "prenda": fichas_ui.resumen(d)})
+            detalle="Pendiente: requiere la aprobación de 2 administradores."))
+    return jsonify({"ok": True, "prenda": _resumen(d)})
 
 
 @app.post("/api/prendas/<pid>")
@@ -493,6 +498,8 @@ def api_editar(pid: str):
                 x.setdefault("precios", []).append({"fecha": almacen.ahora(), "de": antes, "a": f["precio"], "fuente": "ficha"})
         d = almacen.actualizar(pid, cambio)
     elif accion == "cola":
+        if d.get("estado") != "borrador":
+            return _error("Solo se pueden encolar prendas en borrador.", 400)
         if actual.get("posible_duplicado"):
             return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         errores = validar(actual.get("ficha") or {})
@@ -505,11 +512,11 @@ def api_editar(pid: str):
         d = almacen.poner_estado(pid, "borrador", "")
     elif accion == "republicar":
         d = almacen.actualizar(pid, lambda x: x.update(
-            estado="borrador", detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos.",
+            estado="borrador", detalle="Pendiente: requiere la aprobación de 2 administradores.",
             aprobaciones=[], aprobado=None, aprobado_por=None))
     else:
         return _error("Acción no válida.")
-    return jsonify({"ok": True, "prenda": fichas_ui.resumen(d)})
+    return jsonify({"ok": True, "prenda": _resumen(d)})
 
 
 @app.delete("/api/prendas/<pid>")
@@ -542,7 +549,7 @@ def api_inventario():
     precios.sincronizar(todas)  # el precio propuesto queda en la ficha: todas las páginas ven el mismo
     salida = []
     for d in todas:
-        r = fichas_ui.resumen(d)
+        r = _resumen(d)
         r["sugerido"] = precios.sugerir(d, todas)
         if d.get("estado") in ("borrador", "error"):
             revision = fuentes(d)
@@ -764,9 +771,9 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     if errores:
         raise RechazoAprobacion(" ".join(errores))
     f["titulo"] = _titulo_unico(d, f["titulo"], otras)
-    dispositivo = _dispositivo_id(cuerpo)
-    if len(dispositivo) < 8:
-        raise RechazoAprobacion("Esta aprobación necesita el identificador del celular. Recarga la página.", 400)
+    admin = _admin()
+    if not admin:
+        raise RechazoAprobacion("Solo un administrador puede aprobar. Entra a la web con tu cuenta.", 403)
     from revision_precio import fuentes
     rev = fuentes(d)
     firma = rev["firma"]
@@ -775,9 +782,10 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     if firma != cuerpo.get("fuentes") or fuentes({**d, "ficha": f})["firma"] != firma:
         raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
     actuales = almacen.aprobaciones(d, f)
-    if any(str(x.get("dispositivo_id")) == dispositivo for x in actuales):
-        raise RechazoAprobacion("Este celular ya aprobó esta prenda. Falta otro celular distinto.", 409)
-    aprobacion = {"dispositivo_id": dispositivo, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f), "fuentes": firma}
+    if any(x["admin"] == admin for x in actuales):
+        raise RechazoAprobacion("Ya aprobaste esta prenda. Falta el otro administrador.", 409)
+    # dispositivo_id: la PC con la versión anterior cuenta las aprobaciones por ese campo.
+    aprobacion = {"admin": admin, "dispositivo_id": admin, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f), "fuentes": firma}
     if rev["estimado"]:
         aprobacion["estimado"] = True
     if "speech" in cuerpo:
@@ -789,11 +797,11 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
     completa = len(nuevas) >= almacen.APROBACIONES_REQUERIDAS
     d.update(ficha=f, aprobaciones=nuevas, precio_manual=True,
              aprobado=almacen.ahora() if completa else None,
-             aprobado_por=[a["dispositivo_id"] for a in nuevas] if completa else None)
+             aprobado_por=[a["admin"] for a in nuevas] if completa else None)
     if completa:
-        d.update(estado="en_cola", detalle="Aprobada por 2 celulares distintos")
+        d.update(estado="en_cola", detalle="Aprobada por 2 administradores")
     else:
-        d["detalle"] = f"Aprobación 1 de {almacen.APROBACIONES_REQUERIDAS}: falta otro celular."
+        d["detalle"] = f"Aprobación 1 de {almacen.APROBACIONES_REQUERIDAS}: falta el otro administrador."
 
 
 @app.post("/api/inventario/<pid>")
@@ -865,7 +873,7 @@ def api_inventario_accion(pid: str):
             else:
                 actual["duplicado_descartado"] = duplicado["titulo"]
                 if almacen.puede_publicar(actual):
-                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por 2 celulares distintos")
+                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por 2 administradores")
                 else:
                     almacen.cambiar_estado(actual, "borrador", "por aprobar")
 
@@ -946,10 +954,12 @@ def api_inventario_accion(pid: str):
             return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if estado != "vendido":
             return _error("Solo las vendidas se pueden publicar de nuevo.")
-        d = almacen.poner_estado(pid, "en_cola", "para publicar de nuevo", vendido=None, url="")
+        # Hallazgo 2: republicar exige volver a aprobar
+        d.update(estado="borrador", aprobaciones=[], aprobado=None, aprobado_por=None, vendido=None, url="")
+        almacen.actualizar(pid, lambda x: x.update(d))
     else:
         return _error("Acción no válida.")
-    return jsonify({"ok": True, "prenda": fichas_ui.resumen(d)})
+    return jsonify({"ok": True, "prenda": _resumen(d)})
 
 
 @app.post("/api/aplicar")
@@ -1281,7 +1291,7 @@ def api_captura_ficha(pid: str):
         x["ficha"] = f
         x["detalle"] = "Ficha generada automáticamente; por aprobar"
     d = almacen.actualizar(pid, guardar)
-    return jsonify({"ok": True, "prenda": fichas_ui.resumen(d)})
+    return jsonify({"ok": True, "prenda": _resumen(d)})
 
 
 @app.post("/api/mensajes/cancelar")

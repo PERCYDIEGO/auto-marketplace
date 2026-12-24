@@ -157,7 +157,7 @@ def importar_entrada() -> int:
         lista = [(f"{i:02d}.jpg", fotos_mod.normalizar(p.read_bytes())) for i, p in enumerate(imgs[:10], 1)]
         d = almacen.crear(texto, f, lista)
         almacen.actualizar(d["id"], lambda x: x.update(
-            detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos."))
+            detalle="Pendiente: requiere la aprobación de 2 administradores."))
         hecha = c.with_name("_importadas")
         hecha.mkdir(exist_ok=True)
         c.rename(hecha / f"{c.name}-{d['id']}")

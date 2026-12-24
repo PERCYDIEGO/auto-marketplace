@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import statistics
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import mercado
@@ -16,6 +17,8 @@ JURADO = (
 
 
 def fuentes(d: dict) -> dict:
+    from precios import _precio_sugerido
+
     m = d.get("mercado") or {}
     consulta = mercado.consulta_de(d)
     misma = bool(consulta and m.get("consulta") == consulta)
@@ -47,21 +50,28 @@ def fuentes(d: dict) -> dict:
             captura = str(item.get("captura") or "")
             enlaces.append({"id": len(enlaces) + 1, "fuente": nombre, "url": canonica, "precio": precio,
                             "titulo": str(item.get("titulo") or "")[:140], "captura": captura if captura.startswith("/captura-mercado/") else "",
-                            "motivo": str(item.get("comparabilidad") or ("Referencia de producto nuevo en tienda" if i else "Comparable por tipo de prenda y marca"))[:200]})
+                            "motivo": str(item.get("comparabilidad") or ("Referencia de producto nuevo en tienda" if i else "Referencia por tipo de prenda y marca"))[:200]})
 
     vigente = bool(misma and mercado.vigente(d))
-    item_count = sum(e["fuente"] == "Marketplace" for e in enlaces)
+    montos = [e["precio"] for e in enlaces if e["fuente"] == "Marketplace"]
+    item_count = len(montos)
     tienda_count = len(enlaces) - item_count
-    apta = vigente and (int(m.get("precio") or 0) > 0 and item_count >= mercado.MIN_MUESTRAS
-                        or tienda.get("mediana", 0) and tienda_count >= mercado.MIN_MUESTRAS)
-    precio = (d.get("sugerido_manual") or {}).get("precio")
-    estimado = not apta and vigente and type(precio) is int and precio > 0
+    fija = mercado.fija_precio(d)
+    sugerido = _precio_sugerido(d) if vigente else {}
+    piso_aplicado = sugerido.get("piso_aplicado", False)
+    opinar = vigente and item_count >= mercado.MIN_MUESTRAS
+    apta = vigente and (fija and opinar or piso_aplicado and tienda_count >= mercado.MIN_MUESTRAS)
+    estimado = vigente and not fija and not piso_aplicado and sugerido["precio"] > 0
     datos = [consulta, m.get("fecha"), enlaces]
     if estimado:
-        datos.extend(["estimado", precio])
+        datos.extend(["estimado", sugerido["referencia"]])
     contenido = json.dumps(datos, sort_keys=True, ensure_ascii=False)
-    firma = hashlib.sha256(contenido.encode("utf-8")).hexdigest() if apta or estimado else ""
+    firma = hashlib.sha256(contenido.encode("utf-8")).hexdigest() if apta or estimado or opinar else ""
     return {"enlaces": enlaces, "vigente": vigente, "firma": firma, "estimado": estimado,
+            "jurado": [nombre for nombre, _, _ in JURADO], "puede_opinar": opinar,
+            "mercado": {"n": m.get("n", len(m.get("muestras") or [])) if misma else 0,
+                        "mediana": (m.get("mediana") or (statistics.median(montos) if montos else None)) if misma else None,
+                        "fija": fija, "nueva": mercado.es_nueva(d)},
             "fecha": m.get("fecha") if misma else None,
             "busqueda": mercado.url_busqueda(consulta) if consulta else ""}
 
