@@ -3,7 +3,14 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const soles = n => "S/ " + Number(n || 0).toLocaleString("es-PE");
 const st = { convs: [], sel: null, borradores: {}, firma: "", publicador: null, estado: {}, cada: 10,
-  revisando: 0, vioRevision: false, enviando: false, error: false };
+  revisando: 0, vioRevision: false, enviando: false, error: "" };
+
+/* Recargar o volver a ingresar no borra lo que estabas escribiendo. */
+const MEMORIA = "am-mensajes";
+function recordar() {
+  try { sessionStorage.setItem(MEMORIA, JSON.stringify({ sel: st.sel, borradores: st.borradores })); } catch { /* sin almacenamiento: sigue igual */ }
+}
+function escribir(k, texto) { if (texto) st.borradores[k] = texto; else delete st.borradores[k]; recordar(); }
 
 /* ---------- utilidades (mismas que el inventario) ---------- */
 function toast(msg, icon = "check-circle") {
@@ -17,23 +24,14 @@ const REMOTO = !["127.0.0.1", "localhost"].includes(location.hostname);
 async function api(url, cuerpo) {
   const op = cuerpo === undefined ? { cache: "no-store" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
-  const r = await fetch(url, op);
+  const r = await fetch(url, op).catch(() => {
+    throw Object.assign(new Error("Sin conexión. Tu respuesta sigue aquí: vuelve a intentar cuando tengas internet."), { red: true });
+  });
   if (r.status === 401 && REMOTO) { location.href = "/entrar?vencio=1"; throw new Error("Tu sesión terminó."); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Revisa que el programa siga abierto.");
+  if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Revisa tu conexión y vuelve a intentar.");
   return j;
 }
-function aplicarTema(t) {
-  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  const oscuro = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  $("tema").querySelector("i").className = "ph ph-" + (oscuro ? "sun" : "moon");
-}
-try { aplicarTema(localStorage.getItem("am-tema")); } catch { aplicarTema(null); }
-$("tema").onclick = () => {
-  const oscuro = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  const nuevo = oscuro ? "light" : "dark"; aplicarTema(nuevo);
-  try { localStorage.setItem("am-tema", nuevo); } catch {}
-};
 const haceCuanto = s => {
   if (!s) return "";
   const min = Math.round((Date.now() - new Date(s).getTime()) / 60000);
@@ -47,12 +45,13 @@ const corto = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
 function etiquetaFila(c) {
   if (c.envios.some(x => x.estado === "error")) return `<span class="tag t-error"><i class="ph-fill ph-warning-circle" aria-hidden="true"></i>No se envió</span>`;
   if (c.envios.some(x => x.estado === "sin_confirmar")) return `<span class="tag t-error"><i class="ph ph-question" aria-hidden="true"></i>Revisar envío</span>`;
-  if (c.envios.length) return `<span class="tag t-enviando"><i class="ph ph-clock" aria-hidden="true"></i>Enviando</span>`;
+  if (c.envios.length) return `<span class="tag t-enviando"><i class="ph ph-clock" aria-hidden="true"></i>${c.envios.some(x => x.estado === "enviando") ? "Enviando" : "Por enviar"}</span>`;
   if (c.por_responder) return `<span class="tag t-resp">Por responder</span>`;
   return "";
 }
 function pintarLista() {
   const ul = $("convs");
+  const foco = ul.contains(document.activeElement) ? document.activeElement.closest("[data-k]")?.dataset.k : null;
   if (!st.convs.length) {
     ul.innerHTML = `<li class="vacio"><i class="ph ph-tray" aria-hidden="true"></i><b>Todavía no hay mensajes</b><span>Cuando un comprador te escriba por Marketplace, aparece aquí.</span></li>`;
     return;
@@ -69,12 +68,13 @@ function pintarLista() {
         <span class="conv-vista">${c.sin_leer ? '<span class="sr">Mensaje nuevo: </span>' : ""}${esc(vista)}</span>
       </span></button></li>`;
   }).join("");
+  if (foco) (ul.querySelector(`[data-k="${CSS.escape(foco)}"]`) || ul.querySelector("[data-k]"))?.focus({preventScroll:true});
 }
 
 /* ---------- conversación ---------- */
 const burbuja = m => `<li class="burb ${m.yo ? "yo" : "ellos"}"><span class="sr">${m.yo ? "Tú" : esc(m.de)}:</span><p>${esc(m.texto)}</p><small>${esc(m.cuando)}</small></li>`;
 const ESTADO_ENVIO = {
-  pendiente: ["clock", "Se envía en la próxima revisión (unos minutos)"],
+  pendiente: ["clock", "Por enviar"],
   enviando: ["circle-notch", "Enviando…"],
   error: ["warning-circle", "No se envió"],
   sin_confirmar: ["question", "Sin confirmar"],
@@ -88,10 +88,12 @@ function enviosHtml(c) {
     if (x.estado === "sin_confirmar") botones = `<button type="button" class="btn btn-ghost btn-xs" data-descartar="${esc(x.id)}">Ya lo revisé</button>`;
     return `<li class="burb yo envio e-${esc(x.estado)}"><p>${esc(x.texto)}</p>
       <small><i class="ph ph-${ic}" aria-hidden="true"></i>${txt}</small>
-      ${x.detalle && x.estado !== "pendiente" ? `<span class="envio-det">${esc(x.detalle)}</span>` : ""}
+      ${x.detalle ? `<span class="envio-det">${esc(x.detalle)}</span>` : ""}
       ${botones ? `<span class="envio-ops">${botones}</span>` : ""}</li>`;
   }).join("");
 }
+const ayuda = () => window.PC_APAGADA ? "Espera a que se prenda la PC. Si pasan 12 horas, no se envía."
+  : "Sale en unos minutos desde la PC. Cuando salga, la verás como un mensaje más del chat.";
 const vacioHilo = () => `<li class="hint">Aún no leí esta conversación: aparece en la próxima revisión (cada ${st.cada} min).</li>`;
 
 function pintarHilo(nueva = false) {
@@ -127,7 +129,7 @@ function pintarHilo(nueva = false) {
       <button type="button" class="btn btn-ghost btn-icon volver" id="volver" aria-label="Volver a la lista"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
       ${c.foto ? `<img src="${esc(c.foto)}" alt="">` : ""}
       <div class="hilo-tit"><h2 id="hilo-t">${esc(c.comprador)}</h2><p>${esc(c.titulo)}${info ? ` · <b>${info}</b>` : ""}</p></div>
-      ${p && p.url ? `<a class="btn btn-sm btn-ghost" href="${esc(p.url)}" target="_blank" rel="noopener" title="Ver publicación"><i class="ph ph-arrow-square-out" aria-hidden="true"></i><span class="txt-largo">Ver publicación</span><span class="sr"> (se abre en otra pestaña)</span></a>` : ""}
+      ${p && p.url ? `<a class="btn btn-sm btn-ghost" href="${esc(p.url)}" target="_blank" rel="noopener" title="Ver publicación" aria-label="Ver publicación (se abre en otra pestaña)"><i class="ph ph-arrow-square-out" aria-hidden="true"></i><span class="txt-largo">Ver publicación</span><span class="sr"> (se abre en otra pestaña)</span></a>` : ""}
     </div>
     <div class="hilo-scroll">
       <ol class="burbujas" role="log" aria-labelledby="hilo-t" tabindex="0" data-n="${c.mensajes.length}">${c.mensajes.map(burbuja).join("") || vacioHilo()}</ol>
@@ -140,7 +142,7 @@ function pintarHilo(nueva = false) {
         <textarea class="textarea" id="texto" rows="1" maxlength="1000" placeholder="Escribe tu respuesta…" aria-describedby="redactar-ayuda">${esc(st.borradores[c.clave] || "")}</textarea>
         <button type="submit" class="btn btn-primary" id="enviar"><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i><span>Enviar</span></button>
       </div>
-      <p class="hint" id="redactar-ayuda">Se envía en unos minutos. Deja el programa abierto hasta que diga «Enviado».<span class="solo-teclado"> Ctrl + Enter también envía.</span></p>
+      <p class="hint" id="redactar-ayuda"><span id="ayuda-txt">${ayuda()}</span><span class="solo-teclado"> Ctrl + Enter también envía.</span></p>
     </form>`;
   panel.querySelector(".envios").dataset.f = env;
   panel.querySelector(".rapidas").dataset.f = rap;
@@ -152,7 +154,7 @@ function rapidasHtml(c) {
 }
 
 function abrir(k, enfocar = true) {
-  st.sel = k;
+  st.sel = k; recordar();
   const c = conv(k);
   pintarLista(); pintarHilo(true);
   if (c && c.sin_leer) { c.sin_leer = false; api("/api/mensajes/vista", { clave: k }).catch(() => {}); pintarLista(); }
@@ -164,17 +166,21 @@ function pintarEstado() {
   const e = st.estado, pub = st.publicador, revisando = pub?.modo === "mensajes";
   $("estado-pub").classList.toggle("activo", !!pub);
   const apagada = !pub && !revisando && window.PC_APAGADA; if (apagada) $("estado-pub").classList.add("activo");
-  $("estado-txt").textContent = apagada ? "PC apagada" : revisando ? "Revisando mensajes…" : pub ? "Publicando ahora…" : "En espera";
+  $("estado-txt").textContent = apagada ? "PC apagada" : revisando ? "Revisando mensajes…" : pub ? "Publicando…" : "En espera";
   $("revisado").textContent = revisando ? "Revisando tus mensajes…"
     : pub ? "El navegador está ocupado publicando: reviso los mensajes al terminar."
     : e.revisado ? `Revisado ${haceCuanto(e.revisado)} · se revisa solo cada ${st.cada} min` : "Aún no se revisó la bandeja.";
   $("revisar").disabled = !!pub || !!st.revisando;
-  $("msj-error").hidden = !e.error; $("msj-error-txt").textContent = e.error || "";
+  const corte = st.error;
+  $("msj-error-tit").textContent = corte || "No pude revisar tus mensajes";
+  $("msj-error-txt").textContent = corte ? "Ves lo último que se cargó. Se vuelve a intentar solo." : e.error || "";
+  $("msj-error").hidden = !corte && !e.error;
+  if ($("ayuda-txt")) $("ayuda-txt").textContent = ayuda();
 }
 async function cargar(nueva = false) {
   try {
     const j = await api("/api/mensajes");
-    st.publicador = j.publicador; st.estado = j.estado || {}; st.cada = j.cada_minutos || 10; st.error = false;
+    st.publicador = j.publicador; st.estado = j.estado || {}; st.cada = j.cada_minutos || 10; st.error = "";
     // «Revisar ahora» se reactiva cuando termina la revisión (o al minuto si nunca arrancó).
     if (st.publicador?.modo === "mensajes") st.vioRevision = true;
     if (st.revisando && ((st.vioRevision && !st.publicador) || Date.now() - st.revisando > 60000)) { st.revisando = 0; st.vioRevision = false; }
@@ -186,22 +192,27 @@ async function cargar(nueva = false) {
     if (st.sel && !conv(st.sel)) st.sel = null;
     pintarLista(); pintarHilo(nueva);
     const n = j.sin_leer || 0;
-    document.title = (n ? `(${n}) ` : "") + "Mensajes · Auto Marketplace";
+    document.title = (n ? `(${n}) ` : "") + "Mensajes · ModaStore";
     document.querySelectorAll("[data-nav-num]").forEach(b => { b.hidden = !n; b.textContent = n; b.setAttribute("aria-label", `${n} sin leer`); });
   } catch (e) {
-    if (!st.error) { st.error = true; $("revisado").textContent = "No pude conectar con el programa. Revisa que siga abierto."; }
+    const corte = e.red ? "Sin conexión" : "No se pudo actualizar";
+    if (st.error !== corte) { st.error = corte; pintarEstado(); }
   }
 }
 
 /* ---------- eventos ---------- */
+/* Se suma a lo que ya escribiste; nunca lo reemplaza. */
+function ponerTexto(t) {
+  const ta = $("texto"), actual = ta.value.trim();
+  ta.value = !actual ? t : actual.includes(t) ? ta.value : `${actual} ${t}`;
+  escribir(st.sel, ta.value); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+}
 $("convs").onclick = e => { const b = e.target.closest("[data-k]"); if (b) abrir(b.dataset.k); };
 $("panel-hilo").addEventListener("click", async e => {
   const t = e.target.closest("button"); if (!t) return;
-  if (t.id === "volver") { const k = st.sel; st.sel = null; pintarLista(); pintarHilo(); document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus(); return; }
+  if (t.id === "volver") { const k = st.sel; st.sel = null; recordar(); pintarLista(); pintarHilo(); document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus(); return; }
   if (t.dataset.texto !== undefined) {
-    const ta = $("texto"), actual = ta.value.trim();
-    ta.value = actual && !actual.includes(t.dataset.texto) ? `${actual} ${t.dataset.texto}` : t.dataset.texto;
-    st.borradores[st.sel] = ta.value; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    ponerTexto(t.dataset.texto);
     return;
   }
   if (t.dataset.cancelar || t.dataset.descartar) {
@@ -214,10 +225,10 @@ $("panel-hilo").addEventListener("click", async e => {
   }
   if (t.dataset.reusar) {
     const x = conv(st.sel)?.envios.find(v => v.id === t.dataset.reusar);
-    if (x) { $("texto").value = x.texto; st.borradores[st.sel] = x.texto; $("texto").focus(); }
+    if (x) ponerTexto(x.texto);
   }
 });
-$("panel-hilo").addEventListener("input", e => { if (e.target.id === "texto") st.borradores[st.sel] = e.target.value; });
+$("panel-hilo").addEventListener("input", e => { if (e.target.id === "texto") escribir(st.sel, e.target.value); });
 $("panel-hilo").addEventListener("keydown", e => {
   if (e.target.id === "texto" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("redactar").requestSubmit(); }
 });
@@ -230,9 +241,11 @@ $("panel-hilo").addEventListener("submit", async e => {
   try {
     const j = await api("/api/mensajes/enviar", { clave: k, texto });
     const ta2 = $("texto");
-    if (ta2 && ta2.value.trim() === texto) { ta2.value = ""; delete st.borradores[k]; }  // lo escrito mientras tanto no se borra
+    if ((st.borradores[k] || "").trim() === texto) escribir(k, "");
+    if (st.sel === k && ta2?.value.trim() === texto) ta2.value = "";
     toast(window.PC_APAGADA ? "Lista. Se enviará cuando tu PC esté prendida." : j.ocupado ? "Lista. Sale en cuanto el navegador termine de publicar." : "Lista. Sale en unos minutos.");
-    await cargar(); $("texto")?.focus();
+    await cargar();
+    if (st.sel === k) $("texto")?.focus();
   } catch (err) { toast(err.message, "warning"); }
   finally { st.enviando = false; const b2 = $("enviar"); if (b2) { b2.disabled = false; b2.removeAttribute("aria-busy"); } }
 });
@@ -243,5 +256,10 @@ $("revisar").onclick = async () => {
   pintarEstado(); setTimeout(cargar, 1500);
 };
 
+addEventListener("online", () => cargar());
+try {
+  const m = JSON.parse(sessionStorage.getItem(MEMORIA) || "null");
+  if (m) { st.sel = m.sel; st.borradores = m.borradores || {}; }
+} catch { /* memoria dañada: se empieza de cero */ }
 cargar(true);
 setInterval(() => { if (!document.hidden) cargar(); }, 8000);

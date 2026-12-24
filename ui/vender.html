@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es-PE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vender · ModaStore</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<script src="/ui/tema.js?v=20261223modastore4"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261223modastore4">
+<script async src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<script defer src="/ui/vender.js?v=20261223modastore4"></script>
+</head>
+<body class="vd-pagina">
+<header class="vd-cabecera">
+  <div><small>ModaStore</small><h1>Vender</h1><p id="vd-cantidad" aria-live="polite"></p></div>
+  <button id="vd-pdf" class="btn" type="button" hidden><i class="ph ph-file-pdf" aria-hidden="true"></i><span>Catálogo PDF</span></button>
+  <a id="vd-inventario" class="btn btn-ghost" href="/inventario" hidden>Inventario</a>
+  <form id="vd-salir" method="post" action="/salir" hidden><button class="btn btn-ghost">Salir</button></form>
+  <div class="tema-control" id="tema"><button type="button" aria-label="Cambiar tema" aria-controls="temas-panel" aria-expanded="false"><span aria-hidden="true">☀</span></button><div class="temas-panel" id="temas-panel" role="group" aria-label="Temas" hidden></div></div>
+</header>
+<main class="vd-contenido">
+  <div class="vd-aviso aviso-warn" id="vd-aviso" hidden><p role="status" id="vd-error"></p><button type="button" class="btn" id="vd-reintentar">Reintentar</button></div>
+  <section id="vd-lista" aria-label="Prendas">
+    <div class="vd-filtros" id="vd-filtros" hidden>
+      <label class="vd-buscar"><span class="sr">Buscar por título, código o talla</span><input class="input" id="vd-buscar" type="search" placeholder="Buscar por título, código o talla"></label>
+      <label><span class="sr">Tipo de prenda</span><select class="select" id="vd-tipo"><option value="">Todos los tipos</option></select></label>
+      <label><span class="sr">Talla</span><select class="select" id="vd-talla"><option value="">Todas las tallas</option></select></label>
+      <button class="btn btn-ghost" type="button" id="vd-limpiar" hidden>Quitar filtros</button>
+    </div>
+    <div class="vd-cuadricula" id="vd-cuadricula" aria-busy="true"></div>
+    <p id="vd-vacio" class="vd-vacio" hidden></p>
+    <details id="vd-vendidas" class="vd-vendidas" hidden>
+      <summary id="vd-vendidas-titulo">Vendidas hoy</summary>
+      <ul id="vd-vendidas-lista"></ul>
+    </details>
+  </section>
+  <section id="vd-ficha" aria-label="Ficha de la prenda" hidden>
+    <button type="button" class="btn btn-ghost" id="vd-volver"><i class="ph ph-arrow-left" aria-hidden="true"></i> Volver a las prendas</button>
+    <div id="vd-detalle" class="vd-detalle"></div>
+    <div class="vd-acciones">
+      <button class="btn btn-primary" type="button" id="vd-mostrar">Mostrar a la clienta</button>
+      <button class="btn" type="button" id="vd-whatsapp"><i class="ph ph-whatsapp-logo" aria-hidden="true"></i> WhatsApp</button>
+    </div>
+  </section>
+</main>
+<dialog class="vd-confirmar" id="vd-confirmar" aria-labelledby="vd-confirmar-titulo">
+  <form method="dialog">
+    <h2 id="vd-confirmar-titulo">¿Se vendió esta prenda?</h2>
+    <div id="vd-confirmar-prenda" class="vd-confirmar-prenda"></div>
+    <p id="vd-confirmar-texto"></p>
+    <div class="vd-confirmar-acciones"><button class="btn" value="cancelar" autofocus>Cancelar</button><button class="btn btn-primary" value="vendida">Confirmar venta</button></div>
+  </form>
+</dialog>
+<dialog class="vd-clienta" id="vd-clienta" aria-label="Mostrar a la clienta">
+  <div class="vd-clienta-cuerpo">
+    <button class="btn btn-ghost vd-cerrar" type="button" id="vd-cerrar" autofocus><i class="ph ph-x" aria-hidden="true"></i> Cerrar</button>
+    <div class="vd-clienta-foto" id="vd-clienta-foto"></div>
+    <div class="vd-clienta-pie">
+      <button class="btn" type="button" id="vd-anterior" aria-label="Prenda anterior"><span aria-hidden="true">‹</span></button>
+      <div id="vd-clienta-datos" aria-live="polite"></div>
+      <button class="btn" type="button" id="vd-siguiente" aria-label="Prenda siguiente"><span aria-hidden="true">›</span></button>
+    </div>
+  </div>
+</dialog>
+<div class="vd-toasts" id="vd-toasts" aria-live="polite"></div>
+</body>
+</html>

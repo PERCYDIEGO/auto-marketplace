@@ -24,7 +24,14 @@ from pathlib import Path
 
 import almacen
 import ficha as fichas
-from marketplace_bot import BotMarketplace, ErrorMarketplace, ErrorSesion, ErrorSinConfirmar
+from marketplace_bot import (CAPTURAS_MERCADO, BotMarketplace, ErrorMarketplace,
+                             ErrorSesion, ErrorSinConfirmar)
+
+try:
+    from mercadolibre_bot import BotMercadoLibre, ErrorMercadoLibre, ErrorSesionML
+    MERCADOLIBRE_DISPONIBLE = True
+except ImportError:
+    MERCADOLIBRE_DISPONIBLE = False
 
 RAIZ = Path(__file__).resolve().parent
 LOGS = RAIZ / "logs"
@@ -141,6 +148,7 @@ def importar_entrada() -> int:
             continue
         texto = txt.read_text(encoding="utf-8-sig").strip()
         f = fichas.generar(texto, cfg)
+        fichas.con_fecha_carga(f)  # añade «📅 Fecha de carga» a la descripción que se publica
         errores = fichas.validar(f)
         if errores:
             log(f"[entrada] {c.name}: {' '.join(errores)} Corrige descripcion.txt.")
@@ -148,7 +156,8 @@ def importar_entrada() -> int:
         import fotos as fotos_mod
         lista = [(f"{i:02d}.jpg", fotos_mod.normalizar(p.read_bytes())) for i, p in enumerate(imgs[:10], 1)]
         d = almacen.crear(texto, f, lista)
-        almacen.poner_estado(d["id"], "en_cola", "importada de entrada/")
+        almacen.actualizar(d["id"], lambda x: x.update(
+            detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos."))
         hecha = c.with_name("_importadas")
         hecha.mkdir(exist_ok=True)
         c.rename(hecha / f"{c.name}-{d['id']}")
@@ -158,15 +167,49 @@ def importar_entrada() -> int:
 
 
 def ya_esta(titulo: str, texto_publicadas: str) -> bool:
-    """True si el título ya aparece en «Tus publicaciones» (Facebook a veces lo corta: basta el inicio)."""
+    """True si el título ya aparece en «Tus publicaciones», completo o cortado por Facebook con «…»."""
     t = " ".join(titulo.lower().split())
-    return len(t) >= 8 and t[:40] in texto_publicadas
+    if len(t) < 8:
+        return False
+    if t in texto_publicadas:
+        return True
+    for trozo in texto_publicadas.split("…")[:-1]:
+        i = trozo.rfind(t[:40])
+        if i >= 0 and t.startswith(trozo[i:].strip()):
+            return True
+    return False
+
+
+def titulo_repetido(p: dict) -> bool:
+    """True si otra prenda publicada tiene el mismo título: en Facebook no se sabría cuál es cuál."""
+    t = p["ficha"]["titulo"].lower()
+    return any(x["id"] != p["id"] and x.get("estado") in ("publicado", "por_quitar")
+               and str((x.get("ficha") or {}).get("titulo") or "").lower() == t for x in almacen.todas())
 
 
 def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> None:
     """Quita de Marketplace las vendidas y edita los precios cambiados. Un fallo no frena el resto."""
+    sesion = getattr(bot, "sesion", None)
+    cuenta_en_uso = sesion.get("cuenta") if isinstance(sesion, dict) else None
+
+    def otra_cuenta(p):
+        cid = p.get("cuenta_fb")
+        if not cid or not cuenta_en_uso or cid == cuenta_en_uso:
+            return False
+        detalle = (f"Se publicó con otra cuenta de Facebook ({cid}); conéctala para quitarla o cambiar su precio.")
+        almacen.actualizar(p["id"], lambda d: d.update(detalle=detalle))
+        return True
+
     for p in quitar:
+        if otra_cuenta(p):
+            continue
         f = p["ficha"]
+        if titulo_repetido(p):
+            almacen.poner_estado(p["id"], "vendido", "Vendida, pero no se pudo quitar sola: otra prenda publicada tiene el mismo "
+                                 "título. Revisa «Tus publicaciones» y, si sigue ahí, quítala tú.",
+                                 vendido=p.get("vendido") or almacen.ahora())
+            log(f"✕ {f['titulo']}: vendida; hay otra con el mismo título, no se toca Marketplace.")
+            continue
         log(f"✕ {f['titulo']}: vendida, se quita de Marketplace")
         try:
             bot.quitar_publicacion(p.get("url", ""), f["titulo"])
@@ -180,9 +223,13 @@ def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> Non
             log(f"   ✗ {exc} Se reintenta en la próxima corrida.")
         time.sleep(random.uniform(10, 25))
     for p in precios:
+        if otra_cuenta(p):
+            continue
         f = p["ficha"]
         log(f"$ {f['titulo']}: actualizando precio a S/ {f['precio']}")
         try:
+            if titulo_repetido(p) and not p.get("url"):
+                raise ErrorMarketplace("Otra prenda publicada tiene el mismo título y esta no tiene enlace guardado.")
             bot.cambiar_precio(p.get("url", ""), f["titulo"], f["precio"], f.get("descripcion", ""))
             almacen.actualizar(p["id"], lambda d: (d.pop("precio_pendiente", None),
                                                    d.update(detalle=f"precio actualizado a S/ {d['ficha']['precio']} en Marketplace")))
@@ -216,22 +263,68 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
     try:
         with BotMarketplace(headless=True) as bot:
             filas = bot.bandeja()
+            if not filas and msj.conversaciones():  # antes había chats: la página no terminó de cargar
+                raise ErrorMarketplace("La bandeja de Facebook no cargó. Se vuelve a intentar en la próxima revisión.")
+            for f in filas:
+                f["titulo"] = f["titulo"] or msj.titulo_conocido(f)
             claves, abiertas = set(), 0
-            for orden, f in enumerate(filas):
-                k, cambio = msj.actualizar_fila(f, orden)
-                claves.add(k)
-                hay_envios = bool(msj.pendientes(k))
-                if not hay_envios and (not cambio or abiertas >= max_abrir):
+            sin_abrir, repetidas = set(), set()  # compradores con un chat aún sin prenda · claves con dos chats iguales
+            # Primero las ya identificadas: así un chat nuevo nunca se mezcla con uno guardado.
+            for orden, f in sorted(enumerate(filas), key=lambda x: not x[1]["titulo"]):
+                conocida = bool(f["titulo"])
+                if conocida:
+                    k, cambio = msj.actualizar_fila(f, orden)
+                    claves.add(k)
+                    if not cambio:
+                        continue
+                if abiertas >= max_abrir:
+                    if not conocida:
+                        sin_abrir.add(f["comprador"])
                     continue
                 abiertas += 1
                 try:
-                    msj.guardar_mensajes(k, msj.leer_etiquetas(bot.abrir_chat(f)))
+                    etiquetas = bot.abrir_chat(f)
+                except ErrorMarketplace as exc:
+                    log(f"   ✗ {f['comprador']}: {exc}")
+                    if not conocida:
+                        sin_abrir.add(f["comprador"])
+                    continue
+                if not conocida:
+                    k = msj.clave(f["comprador"], f["titulo"])
+                    if k in claves:
+                        # shortcut: dos compradores con el mismo nombre y prenda no se distinguen; separar por perfil si pasa seguido
+                        repetidas.add(k)
+                        log(f"   ✗ {f['comprador']}: hay dos conversaciones iguales de «{f['titulo']}». Míralas en Facebook.")
+                        continue
+                    msj.actualizar_fila(f, orden)
+                    claves.add(k)
+                msj.guardar_lectura(f, k, etiquetas)
+                msj.confirmar_por_lectura(k)
+                bot.cerrar_chats()
+                time.sleep(random.uniform(1.5, 3))
+            for f in filas:
+                k = msj.clave(f["comprador"], f["titulo"])
+                if not f["titulo"] or not msj.pendientes(k):
+                    continue
+                if k in repetidas:
+                    for x in msj.pendientes(k):
+                        msj.marcar(x["id"], "error", "Hay dos conversaciones iguales: respóndela desde Facebook. No se envió.")
+                    continue
+                if f["comprador"] in sin_abrir:
+                    log(f"   · {f['comprador']}: falta identificar otro chat con ese nombre. Se envía en la próxima revisión.")
+                    continue
+                try:
+                    msj.guardar_lectura(f, k, bot.abrir_chat(f))
                     msj.confirmar_por_lectura(k)
                 except ErrorMarketplace as exc:
                     log(f"   ✗ {f['comprador']}: {exc}")
+                    msj.anotar(k, f"No se pudo abrir el chat. Se reintenta solo. {exc}")
                     continue
                 # Se vuelve a leer la cola AHORA (pudiste cancelar mientras se abría el chat).
                 for x in msj.pendientes(k):
+                    if msj.respondida_aparte(x):
+                        msj.marcar(x["id"], "error", "Ya contestaste este chat desde Facebook. No se envió.")
+                        continue
                     if not msj.tomar(x["id"]):
                         continue  # cancelada o tomada por otro: no se envía
                     try:
@@ -239,25 +332,23 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                         msj.marcar(x["id"], "enviado")
                         enviados += 1
                         log(f"   ✓ Respuesta enviada a {f['comprador']}.")
-                    except ErrorSinConfirmar as exc:
-                        msj.marcar(x["id"], "sin_confirmar", msj.SIN_CONFIRMAR, veces_antes=exc.veces_antes)
+                    except ErrorSinConfirmar:
+                        msj.marcar(x["id"], "sin_confirmar", msj.SIN_CONFIRMAR)
                         log(f"   ? {f['comprador']}: Facebook no confirmó el envío.")
                     except ErrorMarketplace as exc:  # no se llegó a pulsar Enter: no salió
                         msj.marcar(x["id"], "error", str(exc))
                         log(f"   ✗ No se envió a {f['comprador']}: {exc}")
                     time.sleep(random.uniform(2, 4))
-                if hay_envios:
-                    try:
-                        msj.guardar_mensajes(k, msj.leer_etiquetas(bot.abrir_chat(f)))
-                        msj.confirmar_por_lectura(k)
-                    except ErrorMarketplace:
-                        pass
+                # El chat sigue abierto: se relee ahí, porque la fila ya cambió con tu respuesta.
+                msj.guardar_mensajes(k, msj.leer_etiquetas(bot.etiquetas_abiertas(f)))
+                msj.confirmar_por_lectura(k)
                 bot.cerrar_chats()
                 time.sleep(random.uniform(1.5, 3))
-            # Respuestas a conversaciones que ya no están en la bandeja.
+            # Conversaciones que esta vez no se vieron en la bandeja: siguen pendientes hasta que venzan.
             for x in msj.pendientes():
-                if x["clave"] not in claves:
-                    msj.marcar(x["id"], "error", "La conversación ya no aparece en la bandeja de Marketplace. No se envió.")
+                comprador = (msj.conversaciones().get(x["clave"]) or {}).get("comprador")
+                if x["clave"] not in claves and comprador not in sin_abrir:
+                    msj.anotar(x["clave"], "No encontré este chat en la bandeja de Facebook. Se reintenta solo.")
         msj.guardar_estado(revisado=almacen.ahora(), error="")
         log(f"Mensajes: {len(filas)} conversación(es) revisadas, {enviados} respuesta(s) enviadas.")
     except ErrorSesion as exc:
@@ -266,6 +357,9 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
     except ErrorMarketplace as exc:
         msj.guardar_estado(revisado=almacen.ahora(), error=str(exc))
         log(f"✗ Mensajes: {exc}")
+    except Exception as exc:  # noqa: BLE001 - nube o navegador caídos: que se vea en la página, no solo en el registro
+        log(f"✗ Mensajes: {type(exc).__name__}: {exc}")
+        msj.guardar_estado(revisado=almacen.ahora(), error="La revisión se cortó. Se vuelve a intentar sola.")
     finally:
         estado(modo="mensajes", terminado=True, total=0, hechas=enviados)
     return 0
@@ -275,6 +369,13 @@ def buscar_precios(ids: list[str], maximo: int = 12) -> int:
     """Busca en Marketplace Lima prendas parecidas a las que esperan aprobación y guarda el precio de mercado
     (mediana − descuento) en cada una. Solo lee: no publica ni cambia nada en Facebook."""
     import mercado
+    import monitor_sesion
+    cfg = almacen.config()
+    sesion = monitor_sesion.sesion_precios(cfg)
+    if sesion.get("motivo"):
+        log(f"✗ No se buscan precios: {sesion['motivo']}")
+        estado(modo="precios", terminado=True, total=0, hechas=0)
+        return 1
     if ids:
         prendas = [p for p in (almacen.leer(i) for i in ids) if p and mercado.consulta_de(p)]
     else:
@@ -291,22 +392,24 @@ def buscar_precios(ids: list[str], maximo: int = 12) -> int:
     cache: dict[str, list[dict]] = {}  # «vestido zara» se busca una sola vez aunque haya 5 vestidos Zara
     cache_tienda: dict[str, list[dict]] = {}
     try:
-        with BotMarketplace() as bot:
-            bot.abrir()
+        log(f"Busco precios con la cuenta {sesion['nombre']} ({sesion['cuenta']}) elegida en el Monitor. Espero su turno…")
+        with monitor_sesion.turno_perfil(sesion), BotMarketplace(headless=True, sesion=sesion) as bot:
+            bot.abrir(espera_login=20)
             for n, p in enumerate(prendas, 1):
                 consulta = mercado.consulta_de(p)
                 estado(modo="precios", total=total, hechas=hechas, actual=p["id"], titulo=p["ficha"].get("titulo", ""))
                 log(f"({n}/{total}) Precio de mercado: «{consulta}» — {p['ficha'].get('titulo', '')}")
                 try:
                     if consulta not in cache:
-                        vistos = bot.buscar_marketplace(mercado.url_busqueda(consulta))
+                        vistos = bot.buscar_marketplace(mercado.url_busqueda(consulta), capturas_dir=CAPTURAS_MERCADO)
                         time.sleep(random.uniform(8, 15))
                         if mercado.es_nueva(p):
                             # Búsquedas solo de ropa NUEVA (la primera trae casi todo usado): con 3 o más
                             # anuncios de nuevas se compara solo con esas y la confianza sube con razón.
                             for extra in (" nuevo", " con etiqueta"):
                                 urls = {m["url"] for m in vistos}
-                                vistos += [m for m in bot.buscar_marketplace(mercado.url_busqueda(consulta + extra))
+                                vistos += [m for m in bot.buscar_marketplace(mercado.url_busqueda(consulta + extra),
+                                                                             capturas_dir=CAPTURAS_MERCADO)
                                            if m["url"] not in urls]
                                 time.sleep(random.uniform(8, 15))
                         cache[consulta] = vistos
@@ -317,7 +420,7 @@ def buscar_precios(ids: list[str], maximo: int = 12) -> int:
                     log(f"   ✗ {exc}")
                     continue
                 r = mercado.calcular(cache[consulta], mercado.palabra_de(p), mercado.marca_de(p), descuento,
-                                     nueva=mercado.es_nueva(p))
+                                     nueva=mercado.es_nueva(p), detalles=mercado.detalles_de(p))
                 r.update(consulta=consulta, fecha=almacen.ahora(), busqueda=mercado.url_busqueda(consulta),
                          descuento=descuento)
                 # Precio NUEVO en tienda (Falabella): solo con marca; si no responde, se sigue sin él.
@@ -336,14 +439,73 @@ def buscar_precios(ids: list[str], maximo: int = 12) -> int:
                 log(f"   → {'S/ ' + str(r['precio']) if r['precio'] else 'sin suficientes parecidos'} "
                     f"({r['n']} parecidos de {len(cache[consulta])} resultados)"
                     + (f" · en tienda nuevo: mediana S/ {t['mediana']:g} ({t['n']})" if t.get("n", 0) >= tiendas.MIN_TIENDA else ""))
-    except ErrorMarketplace as exc:
+    except (ErrorMarketplace, OSError) as exc:
         log(f"✗ {exc}")
+        if not hechas:
+            return 1
     finally:
         estado(modo="precios", terminado=True, total=total, hechas=hechas)
     import precios as reglas
     n = reglas.sincronizar()
     log(f"Precios de mercado: {hechas} de {total} consultadas; {n} ficha(s) con el precio propuesto.")
     return 0
+
+
+def debate_precio(pid: str) -> int:
+    from revision_precio import debatir, fuentes
+    import precios
+
+    prendas = [almacen.leer(pid)] if pid else almacen.todas()
+    candidatas = []
+    for d in prendas:
+        if not d or d.get("estado") not in ("borrador", "error"):
+            continue
+        rev = fuentes(d)
+        anterior = d.get("debate_precio") or {}
+        completo = anterior.get("firma") == rev["firma"] and len(anterior.get("opiniones") or []) == 3
+        if rev["puede_opinar"] and (pid or not completo):
+            candidatas.append((d, rev))
+
+    hechas = 0
+    try:
+        for d, rev in candidatas:
+            estado(modo="debate", actual=d["id"], hechas=hechas, total=len(candidatas))
+            informe = debatir(d, rev)
+
+            def guardar(actual):
+                if actual.get("estado") in ("borrador", "error") and fuentes(actual)["firma"] == rev["firma"]:
+                    actual["debate_precio"] = informe
+
+            almacen.actualizar(d["id"], guardar)
+            hechas += 1
+        if hechas:
+            precios.sincronizar()
+    finally:
+        estado(modo="debate", terminado=True, hechas=hechas, total=len(candidatas))
+    return 0
+
+
+DETALLE_DUPLICADO = "Vimos un anuncio con este mismo título en tu Marketplace. Revisa si es esta prenda."
+
+
+def publicacion_habilitada(d: dict) -> bool:
+    return not d.get("posible_duplicado") and almacen.puede_publicar(d)
+
+
+def tomar_ficha_para_publicar(pid: str) -> dict | None:
+    """Cierra la revisión y toma la ficha antes de enviar nada a una plataforma."""
+    class FichaNoDisponible(ValueError):
+        pass
+
+    def marcar(d):
+        if d.get("estado") not in ("borrador", "error", "en_cola") or not publicacion_habilitada(d):
+            raise FichaNoDisponible(pid)
+        d.update(estado="publicando", detalle="")
+
+    try:
+        return almacen.actualizar(pid, marcar)
+    except (FichaNoDisponible, FileNotFoundError):
+        return None
 
 
 def main() -> int:
@@ -353,7 +515,9 @@ def main() -> int:
     ap.add_argument("--login", action="store_true")
     ap.add_argument("--importar", action="store_true")
     ap.add_argument("--precios", action="store_true", help="busca el precio de mercado de las prendas por aprobar")
+    ap.add_argument("--debate-precio", action="store_true", help="contrasta el precio con dos IA usando fuentes guardadas")
     ap.add_argument("--mensajes", action="store_true", help="lee la bandeja de Marketplace y envía tus respuestas")
+    ap.add_argument("--mercadolibre", action="store_true", help="usa MercadoLibre en lugar de Facebook Marketplace")
     a = ap.parse_args()
 
     otro = corriendo()
@@ -361,7 +525,12 @@ def main() -> int:
         log("Ya hay un publicador abierto. Ciérralo antes de abrir otro.")
         return 2
 
+    if a.debate_precio:
+        return debate_precio(a.ids) if not a.ids or almacen.ID_OK.fullmatch(a.ids) else 1
     reparar_trabadas()
+    if a.mensajes:
+        import mensajes as msj
+        msj.guardar_estado(empezo=almacen.ahora())  # lo que se escriba desde aquí pide otra vuelta (mensajes.toca_enviar)
     if not a.login:
         import cuenta_facebook
         motivo = cuenta_facebook.hipertex_ocupado()
@@ -370,14 +539,19 @@ def main() -> int:
             log(f"Hipertex está usando la cuenta de Facebook ({motivo}). Lo hago en la próxima vuelta.")
             estado(terminado=True, total=0, hechas=0, mensaje=f"esperando a Hipertex: {motivo}")
             if a.mensajes:
-                import mensajes as msj
-                msj.guardar_estado(error="")
+                msj.guardar_estado(error="Hipertex está usando la cuenta de Facebook. Lo intento de nuevo en unos minutos.")
             return 0
 
     if a.mensajes:
         return revisar_mensajes()
     if a.precios:
         return buscar_precios([x.strip() for x in a.ids.split(",") if x.strip()])
+
+    if a.mercadolibre:
+        if not MERCADOLIBRE_DISPONIBLE:
+            log("MercadoLibre no está disponible. Instala mercadolibre_bot.py")
+            return 1
+        return publicar_mercadolibre(a)
 
     cfg = almacen.config()
     ritmo = cfg.get("ritmo") or {}
@@ -402,6 +576,13 @@ def main() -> int:
         prendas = [p for p in prendas if p and (a.revisar or p.get("estado") != "publicado")]
     else:
         prendas = [p for p in reversed(almacen.todas()) if p.get("estado") == "en_cola"]
+    if prendas:
+        bloqueadas = [p for p in prendas if not publicacion_habilitada(p)]
+        for p in bloqueadas:
+            if p.get("estado") == "en_cola" and not p.get("posible_duplicado"):
+                almacen.poner_estado(p["id"], "borrador", "Bloqueada: requiere fuentes vigentes y dos aprobaciones.")
+            log(f"Bloqueada: {p['ficha'].get('titulo', '')} requiere fuentes vigentes y dos aprobaciones.")
+        prendas = [p for p in prendas if publicacion_habilitada(p)]
     # Ajustes de lo ya publicado (desde Inventario o Drive): vendidas que se quitan y precios cambiados.
     # Se hacen a cualquier hora y no cuentan para el tope: no son publicaciones nuevas.
     quitar = [] if (ids or a.revisar) else [p for p in almacen.todas() if p.get("estado") == "por_quitar"]
@@ -443,15 +624,22 @@ def main() -> int:
     ubicacion = cfg.get("ubicacion_marketplace") or ""
     try:
         with BotMarketplace() as bot:
+            sesion = getattr(bot, "sesion", None)
+            datos_cuenta = {"cuenta_fb": sesion["cuenta"]} if isinstance(sesion, dict) and "cuenta" in sesion else {}
             bot.abrir()
             ajustar(bot, quitar, precios)
             vistas = None if (a.revisar or not prendas) else bot.ya_publicadas()
             for n, p in enumerate(prendas, 1):
+                actual = almacen.leer(p["id"])
+                if not actual or actual.get("estado") not in ("en_cola", "borrador", "error") or not publicacion_habilitada(actual):
+                    continue
+                p = actual
                 pid, f = p["id"], p["ficha"]
-                if vistas and ya_esta(f.get("titulo", ""), vistas):
-                    almacen.poner_estado(pid, "publicado", "ya estaba en Marketplace: no se sube de nuevo",
-                                         publicado=almacen.ahora())
-                    log(f"({n}/{total}) {f.get('titulo')}: ya estaba publicada, se salta.")
+                titulo = f.get("titulo", "")
+                if vistas and p.get("duplicado_descartado") != titulo and ya_esta(titulo, vistas):
+                    almacen.poner_estado(pid, "error", DETALLE_DUPLICADO,
+                                         posible_duplicado={"titulo": titulo, "fecha": almacen.ahora(), **datos_cuenta})
+                    log(f"({n}/{total}) {titulo}: {DETALLE_DUPLICADO}")
                     continue
                 errores = fichas.validar(f)
                 if errores:
@@ -461,7 +649,11 @@ def main() -> int:
                 log(f"({n}/{total}) {f['titulo']}")
                 estado(modo="revisar" if a.revisar else "publicar", total=total, hechas=hechas, actual=pid, titulo=f["titulo"])
                 if not a.revisar:
-                    almacen.poner_estado(pid, "publicando", "")
+                    tomada = tomar_ficha_para_publicar(pid)
+                    if not tomada:
+                        log("   La ficha cambió o perdió una aprobación.")
+                        continue
+                    f = tomada["ficha"]
                 try:
                     bot.llenar(f, almacen.fotos(pid), pid, ubicacion)
                     if a.revisar:
@@ -471,10 +663,18 @@ def main() -> int:
                         estado(modo="revisar", total=1, hechas=0, actual=pid, titulo=f["titulo"], esperando=True)
                         bot.esperar_cierre()
                         break
+                    ultima = almacen.leer(pid)
+                    if (not ultima or ultima.get("estado") != "publicando" or not publicacion_habilitada(ultima)
+                            or almacen.huella_ficha(ultima["ficha"]) != almacen.huella_ficha(f)):
+                        if ultima and ultima.get("estado") == "publicando":
+                            almacen.poner_estado(pid, "borrador", "La ficha cambió o perdió vigencia antes del envío.")
+                        log("   Se bloqueó el envío: vuelve a revisar la ficha y sus fuentes.")
+                        continue
                     url = bot.publicar()
                     url = bot.enlace_de(f["titulo"]) or url
                     hechas += 1
-                    almacen.poner_estado(pid, "publicado", "publicado en Marketplace", publicado=almacen.ahora(), url=url)
+                    almacen.poner_estado(pid, "publicado", "publicado en Marketplace",
+                                         publicado=almacen.ahora(), url=url, **datos_cuenta)
                     log(f"   ✓ Publicado. ({hechas}/{total})")
                 except ErrorSesion as exc:
                     almacen.poner_estado(pid, "en_cola", str(exc))
@@ -508,6 +708,143 @@ def main() -> int:
     finally:
         estado(terminado=True, total=total, hechas=hechas)
     log(f"Listo: {hechas} de {total} publicada(s).")
+    return 0
+
+
+def publicar_mercadolibre(a) -> int:
+    if a.revisar:
+        log("Mercado Libre no tiene una vista previa sin publicar.")
+        return 1
+    """Publica en MercadoLibre las prendas en cola."""
+    from mercadolibre_bot import BotMercadoLibre, ErrorMercadoLibre, ErrorSesionML
+    
+    cfg = almacen.config()
+    ml_cfg = cfg.get("mercado_libre") or {}
+    
+    if not ml_cfg.get("activo"):
+        log("MercadoLibre no está activado en la configuración.")
+        return 1
+    
+    reparar_trabadas()
+    
+    if a.login:
+        estado(modo="login_ml", total=0, hechas=0)
+        try:
+            # Si no hay token/cookies válidos, abrir navegador para login interactivo
+            if not ml_cfg.get("token") and not ml_cfg.get("cookies"):
+                token, cookies = BotMercadoLibre.login_interactivo()
+                almacen.guardar_config(lambda c: c.setdefault("mercado_libre", {}).update(
+                    activo=True, token=token, cookies=cookies))
+                log("Sesión de MercadoLibre guardada.")
+            else:
+                with BotMercadoLibre(cookies=ml_cfg.get("cookies"), token=ml_cfg.get("token")) as bot:
+                    bot.iniciar_sesion()
+                    log("Sesión de MercadoLibre lista.")
+        except ErrorSesionML as exc:
+            log(f"✗ Sesión: {exc}")
+        except ErrorMercadoLibre as exc:
+            log(f"✗ MercadoLibre: {exc}")
+        finally:
+            estado(modo="login_ml", terminado=True)
+        return 0
+    
+    ids = [x.strip() for x in a.ids.split(",") if x.strip()]
+    if ids:
+        prendas = [almacen.leer(i) for i in ids]
+        prendas = [p for p in prendas if p and (a.revisar or p.get("estado") != "publicado")]
+    else:
+        prendas = [p for p in reversed(almacen.todas()) if p.get("estado") == "en_cola"]
+    
+    if not a.revisar:
+        prendas = [p for p in prendas if p.get("estado") in ("en_cola", "borrador", "error") and publicacion_habilitada(p)]
+        if not prendas:
+            log("No hay prendas con precio validado y dos aprobaciones para Mercado Libre.")
+            return 0
+
+    if a.revisar:
+        prendas = prendas[:1]
+    elif prendas:
+        from datetime import datetime
+        ritmo = cfg.get("ritmo") or {}
+        hora = datetime.now().hour
+        desde, hasta = int(ritmo.get("hora_desde", 8)), int(ritmo.get("hora_hasta", 21))
+        cupo = int(ritmo.get("tope_diario", 8)) - almacen.publicadas_hoy()
+        if not desde <= hora < hasta:
+            log(f"Fuera del horario ({desde}:00 a {hasta}:00). Las prendas nuevas quedan en cola.")
+            for p in prendas:
+                if p["estado"] != "en_cola":
+                    almacen.poner_estado(p["id"], "en_cola", f"esperando horario {desde}:00–{hasta}:00")
+            prendas = []
+        elif cupo <= 0:
+            log("Ya se llegó al tope de hoy. Las prendas nuevas quedan en cola para mañana.")
+            prendas = []
+        else:
+            if len(prendas) > cupo:
+                log(f"Hoy quedan {cupo} publicaciones: el resto sigue en cola.")
+            prendas = prendas[:cupo]
+            for p in prendas:
+                if p["estado"] != "en_cola":
+                    almacen.poner_estado(p["id"], "en_cola", "")
+        if not prendas:
+            estado(terminado=True, total=0, hechas=0, mensaje="fuera de horario o tope del día")
+            return 0
+    
+    total, hechas = len(prendas), 0
+    estado(modo="revisar_ml" if a.revisar else "publicar_ml", total=total, hechas=0)
+    
+    try:
+        with BotMercadoLibre(cookies=ml_cfg.get("cookies"), token=ml_cfg.get("token")) as bot:
+            bot.iniciar_sesion()
+            for n, p in enumerate(prendas, 1):
+                actual = almacen.leer(p["id"])
+                if not actual or actual.get("estado") not in ("en_cola", "borrador", "error") or not publicacion_habilitada(actual):
+                    continue
+                p = actual
+                pid, f = p["id"], p["ficha"]
+                errores = fichas.validar(f)
+                if errores:
+                    almacen.poner_estado(pid, "error", " ".join(errores))
+                    log(f"({n}/{total}) {f.get('titulo')}: {' '.join(errores)}")
+                    continue
+                log(f"({n}/{total}) {f['titulo']}")
+                estado(modo="revisar_ml" if a.revisar else "publicar_ml", total=total, hechas=hechas, actual=pid, titulo=f["titulo"])
+                if not a.revisar:
+                    tomada = tomar_ficha_para_publicar(pid)
+                    if not tomada:
+                        continue
+                    f = tomada["ficha"]
+                try:
+                    url = bot.publicar(f, almacen.fotos(pid))
+                    hechas += 1
+                    almacen.poner_estado(pid, "publicado", "publicado en MercadoLibre", publicado=almacen.ahora(), url=url)
+                    log(f"   ✓ Publicado en MercadoLibre. ({hechas}/{total})")
+                except ErrorSesionML as exc:
+                    almacen.poner_estado(pid, "en_cola", str(exc))
+                    log(f"   ✗ {exc} Se detiene la tanda; el resto queda en cola.")
+                    break
+                except (ErrorMercadoLibre, OSError, RuntimeError) as exc:
+                    log(f"   ✗ {exc}")
+                    almacen.poner_estado(pid, "error", str(exc))
+                if n < total and not a.revisar:
+                    import random
+                    pausa = random.uniform(float(ritmo.get("pausa_min_minutos", 4)), float(ritmo.get("pausa_max_minutos", 9))) * 60
+                    from datetime import datetime
+                    sig = datetime.fromtimestamp(time.time() + pausa)
+                    log(f"   Pausa de {pausa / 60:.1f} min para cuidar la cuenta (sigue a las {sig:%H:%M}).")
+                    estado(modo="publicar_ml", total=total, hechas=hechas, siguiente=sig.isoformat(timespec="seconds"))
+                    time.sleep(pausa)
+    except Exception as exc:
+        log(f"✗ {exc}")
+        import traceback
+        with open(LOGS / "errores.log", "a", encoding="utf-8") as f:
+            f.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} mercadolibre ===\n{traceback.format_exc()}")
+        for p in prendas:
+            d = almacen.leer(p["id"])
+            if d and d.get("estado") == "publicando":
+                almacen.poner_estado(p["id"], "en_cola", str(exc) + " Antes de reintentar se revisa si ya salió.")
+    finally:
+        estado(terminado=True, total=total, hechas=hechas)
+    log(f"Listo: {hechas} de {total} publicada(s) en MercadoLibre.")
     return 0
 
 

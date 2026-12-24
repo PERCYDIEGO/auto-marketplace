@@ -8,9 +8,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/ui/estilo.css">
+<script src="/ui/tema.js?v=20261222catalogo1"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261222catalogo1">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-<script>try{var t=localStorage.getItem("am-tema");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
   .entrar { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
   .entrar .card { width: min(400px, 100%); }
@@ -44,12 +44,12 @@
       <label class="campo">Correo
         <input class="input" type="email" name="correo" autocomplete="username" inputmode="email" required value="{{correo}}" {{foco_correo}} {{invalido}}>
       </label>
-      <label class="campo">Contraseña
+      <div class="campo"><label for="clave">Contraseña</label>
         <span class="clave">
           <input class="input" type="password" name="clave" id="clave" autocomplete="current-password" required {{foco_clave}} {{invalido}}>
-          <button type="button" class="btn btn-ghost ver" id="ver" aria-controls="clave" aria-pressed="false">Mostrar</button>
+          <button type="button" class="btn btn-ghost ver" id="ver" aria-label="Mostrar contraseña" aria-controls="clave" aria-pressed="false">Mostrar</button>
         </span>
-      </label>
+      </div>
       <button type="submit" class="btn btn-primary">Entrar</button>
       <p class="nota">La sesión dura 30 días en este equipo. ¿Olvidaste tu contraseña? Pídesela a Percy.</p>
     </form>
@@ -59,7 +59,7 @@
   document.getElementById("ver").onclick = function () {
     var c = document.getElementById("clave"), ver = c.type === "password";
     c.type = ver ? "text" : "password"; this.textContent = ver ? "Ocultar" : "Mostrar";
-    this.setAttribute("aria-pressed", String(ver)); c.focus();
+    this.setAttribute("aria-pressed", String(ver));
   };
 </script>
 </body>

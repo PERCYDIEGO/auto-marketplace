@@ -23,7 +23,7 @@ import nube
 
 RAIZ = Path(__file__).resolve().parent
 LOG = RAIZ / "logs" / "trabajador.log"
-BANDERAS_OK = {"--login", "--revisar", "--precios", "--mensajes"}
+BANDERAS_OK = {"--login", "--revisar", "--precios", "--mensajes", "--debate-precio"}
 
 
 def log(texto: str) -> None:

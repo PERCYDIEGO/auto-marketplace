@@ -50,10 +50,24 @@ def _vistos() -> dict:
 
 
 def _zip_tiene_prendas(ruta: Path) -> bool:
+    """True si el zip parece una carga de prendas: formato clásico, o subcarpetas con precio.txt/precios.csv."""
     try:
         with zipfile.ZipFile(ruta) as z:
-            return any(importar_drive.leer_nombre(Path(n).stem) and Path(n).suffix.lower() in almacen.EXT_FOTO
-                       for n in z.namelist())
+            nomes = z.namelist()
+            if any(importar_drive.leer_nombre(Path(n).stem) and Path(n).suffix.lower() in almacen.EXT_FOTO
+                   for n in nomes):
+                return True
+            # Subcarpetas con marca de precio (precio.txt o precios.csv) = prendas agrupadas por carpeta.
+            marcas = {"precio.txt", "precios.csv"}
+            if any(Path(n).name.lower() in marcas for n in nomes):
+                return True
+            # Subcarpeta que contiene solo fotos y su propio precio.txt/precios.csv cuenta; fotos sueltas en la
+            # raíz del zip NO (evita traer carpetas random). Si no hay marcadores en subcarpetas, se salta.
+            carpetas_con_foto = {str(Path(n).parent) for n in nomes
+                                if "/" in n and Path(n).suffix.lower() in almacen.EXT_FOTO}
+            return any(carpeta_con_foto and
+                       any(n.startswith(carpeta_con_foto + "/") and Path(n).name.lower() in marcas for n in nomes)
+                       for carpeta_con_foto in carpetas_con_foto)
     except (OSError, zipfile.BadZipFile):
         return False
 
@@ -93,7 +107,12 @@ def importar_drive_nuevos() -> int:
     # sin mover nada. Prenda nueva → cola; mismo número con otro precio → se actualiza el precio.
     sinc = str(almacen.config().get("carpeta_drive") or "").strip()
     if sinc:
-        if Path(sinc).is_dir():
+        try:
+            existe = Path(sinc).is_dir()
+        except OSError as e:
+            existe = False
+            log(f"✗ No puedo revisar la carpeta de Drive «{sinc}»: {e}")
+        if existe:
             try:
                 total += importar_drive.importar(Path(sinc), a_cola=True)
             except Exception as e:  # noqa: BLE001

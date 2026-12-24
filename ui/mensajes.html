@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mensajes · Auto Marketplace</title>
+<title>Mensajes · ModaStore</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/ui/estilo.css">
+<script src="/ui/tema.js?v=20261223modastore4"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261223modastore4">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
@@ -15,15 +16,16 @@
 <header class="top">
   <div class="marca">
     <span class="logo" aria-hidden="true"><i class="ph-bold ph-storefront"></i></span>
-    <div><b>Auto Marketplace</b><small>Responde a tus compradores sin salir de aquí</small></div>
+    <div><b>ModaStore</b><small>Responde a tus compradores sin salir de aquí</small></div>
   </div>
   <nav class="nav" aria-label="Secciones">
     <a href="/"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
     <a href="/inventario"><i class="ph ph-package" aria-hidden="true"></i><span>Inventario</span></a>
     <a href="/mensajes" aria-current="page"><i class="ph ph-chats-circle" aria-hidden="true"></i><span>Mensajes</span><b class="nav-num" data-nav-num hidden></b></a>
+    <a class="vd-nav" href="/vender"><i class="ph ph-hand-heart" aria-hidden="true"></i><span>Vender</span></a>
   </nav>
   <span class="estado-pub" id="estado-pub" aria-live="polite"><span class="punto"></span><span id="estado-txt">En espera</span></span>
-  <button type="button" class="btn btn-ghost btn-icon" id="tema" aria-label="Cambiar tema claro u oscuro"><i class="ph ph-moon"></i></button>
+  <div class="tema-control" id="tema"><button type="button" aria-label="Cambiar tema" aria-controls="temas-panel" aria-expanded="false"><span aria-hidden="true">☀</span></button><div class="temas-panel" id="temas-panel" role="group" aria-label="Temas" hidden></div></div>
 </header>
 
 <main class="page" id="contenido">
@@ -31,7 +33,7 @@
 
   <div class="aviso aviso-warn" id="msj-error" role="alert" hidden>
     <i class="ph ph-warning" aria-hidden="true"></i>
-    <div><b>No pude revisar tus mensajes</b><p id="msj-error-txt"></p></div>
+    <div><b id="msj-error-tit">No pude revisar tus mensajes</b><p id="msj-error-txt"></p></div>
   </div>
 
   <section class="card chat" aria-label="Conversaciones" id="chat">
@@ -50,7 +52,7 @@
 </main>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/mensajes.js"></script>
-<script src="/ui/nav.js"></script>
+<script src="/ui/mensajes.js?v=20261223modastore4"></script>
+<script src="/ui/nav.js?v=20261223modastore4"></script>
 </body>
 </html>

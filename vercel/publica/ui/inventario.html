@@ -7,7 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/ui/estilo.css">
+<script src="/ui/tema.js?v=20261222precio1"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261222precio1">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
@@ -19,15 +20,30 @@
   </div>
   <nav class="nav" aria-label="Secciones">
     <a href="/"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
+    <a href="/publicar"><i class="ph ph-shield-check" aria-hidden="true"></i><span>Publicar</span></a>
     <a href="/inventario" aria-current="page"><i class="ph ph-package" aria-hidden="true"></i><span>Inventario</span></a>
     <a href="/mensajes"><i class="ph ph-chats-circle" aria-hidden="true"></i><span>Mensajes</span><b class="nav-num" data-nav-num hidden></b></a>
+    <a class="vd-nav" href="/vender"><i class="ph ph-hand-heart" aria-hidden="true"></i><span>Vender</span></a>
   </nav>
   <span class="estado-pub" id="estado-pub" aria-live="polite"><span class="punto"></span><span id="estado-txt">En espera</span></span>
-  <button type="button" class="btn btn-ghost btn-icon" id="tema" aria-label="Cambiar tema claro u oscuro"><i class="ph ph-moon"></i></button>
+  <div class="tema-control" id="tema"><button type="button" aria-label="Cambiar tema" aria-controls="temas-panel" aria-expanded="false"><span aria-hidden="true">☀</span></button><div class="temas-panel" id="temas-panel" role="group" aria-label="Temas" hidden></div></div>
 </header>
 
 <main class="page" id="contenido">
   <h1 class="sr">Inventario</h1>
+
+  <section class="flujo-publicar card" id="flujo-publicar" aria-labelledby="titulo-flujo-publicar" hidden>
+    <div class="flujo-publicar-cab"><span class="num">2</span><div><span class="paso">Paso de confirmación</span><h1 id="titulo-flujo-publicar">Publicar y confirmar</h1><p>Confirma solo cuando el precio tenga evidencia y la prenda tenga dos aprobaciones independientes.</p></div></div>
+    <div class="flujo-pasos" aria-label="Pasos para publicar"><span class="activo"><b>1</b>Revisar ficha IA</span><span class="activo"><b>2</b>Validar precio</span><span><b>3</b>Aprobar desde 2 celulares</span><span><b>4</b>Publicar</span></div>
+    <div id="revision-filtros" role="group" aria-label="Filtrar por fuentes del precio" style="margin-top:16px" hidden>
+      <p class="hint" id="revision-resumen" aria-live="polite"></p>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px">
+        <button type="button" class="btn btn-sm" data-revision="con" aria-controls="lista" aria-pressed="false">Con fuentes</button>
+        <button type="button" class="btn btn-sm" data-revision="sin" aria-controls="lista" aria-pressed="false">Pendientes de fuentes</button>
+        <button type="button" class="btn btn-sm" data-revision="todas" aria-controls="lista" aria-pressed="false">Todas</button>
+      </div>
+    </div>
+  </section>
 
   <section class="resumen" aria-label="Resumen del inventario">
     <div class="dato"><span>Por aprobar</span><b id="r-cola">—</b><small id="r-cola-txt"></small></div>
@@ -41,11 +57,17 @@
     <button type="button" class="btn btn-sm btn-primary" id="aplicar"><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i>Hacerlo ahora</button>
   </div>
 
+  <div class="aviso aviso-info" id="drive-pend" hidden>
+    <i class="ph ph-google-drive-logo" aria-hidden="true"></i>
+    <div><b id="drive-pend-t">Fotos nuevas en Drive</b><p id="drive-pend-p">Se están importando y aparecerán en «Por aprobar» en unos minutos.</p></div>
+  </div>
+
   <section class="card" aria-labelledby="t-inv">
     <div class="card-head">
-      <div><h2 id="t-inv">Prendas</h2><p>Revisa y aprueba lo que llega de Drive. Nada se publica sin tu aprobación. Si la vendes, márcala y se quita de Marketplace.</p></div>
-      <div class="acc"><button type="button" class="btn btn-sm" id="mercado" hidden aria-describedby="mercado-ayuda"><i class="ph ph-storefront" aria-hidden="true"></i><span id="mercado-txt">Buscar precios</span></button><span class="sr" id="mercado-ayuda">Busca cuánto piden en Marketplace Lima por prendas parecidas y te propone ese precio con un descuento. También se hace solo antes de publicar.</span><label class="buscar"><i class="ph ph-magnifying-glass" aria-hidden="true"></i><span class="sr">Buscar prenda</span><input class="input" id="buscar" type="search" placeholder="Buscar prenda" autocomplete="off"></label></div>
+      <div><h2 id="t-inv">Prendas</h2><p>Revisa las fichas generadas por IA desde Drive o una carga directa. Nada se publica hasta tener 2 aprobaciones desde celulares distintos.</p></div>
+      <div class="acc"><button type="button" class="btn btn-sm" id="mercado" hidden aria-describedby="mercado-ayuda"><i class="ph ph-storefront" aria-hidden="true"></i><span id="mercado-txt">Buscar precios</span></button><button type="button" class="btn btn-sm" id="debates-precio" hidden>Debatir precios con fuentes</button><span class="sr" id="mercado-ayuda">Busca anuncios en Marketplace Lima de prendas comparables.</span><label class="buscar"><i class="ph ph-magnifying-glass" aria-hidden="true"></i><span class="sr">Buscar prenda</span><input class="input" id="buscar" type="search" placeholder="Buscar prenda" autocomplete="off"></label></div>
     </div>
+    <div class="aviso aviso-warn doble-aprobacion" role="note"><i class="ph ph-shield-check" aria-hidden="true"></i><div><b>Control de publicación</b><p>Cada prenda necesita dos aprobaciones independientes. La segunda debe hacerse desde otro celular; una misma persona no puede completar ambas desde el mismo dispositivo.</p></div></div>
     <div class="filtros" role="group" aria-label="Filtrar" id="filtros"></div>
     <p class="sr" role="status" id="inv-estado"></p>
     <ul class="lista inv" id="lista"><li><span class="hint">Cargando…</span></li></ul>
@@ -64,7 +86,7 @@
 </dialog>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/inventario.js"></script>
-<script src="/ui/nav.js"></script>
+<script src="/ui/inventario.js?v=20261222precio1"></script>
+<script src="/ui/nav.js?v=20261222precio1"></script>
 </body>
 </html>

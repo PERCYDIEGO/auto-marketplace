@@ -23,17 +23,6 @@ async function api(url, cuerpo) {
   if (!r.ok || j.ok === false) throw new Error(j.error || "No se pudo completar. Revisa que el programa siga abierto.");
   return j;
 }
-function aplicarTema(t) {
-  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  const oscuro = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  $("tema").querySelector("i").className = "ph ph-" + (oscuro ? "sun" : "moon");
-}
-try { aplicarTema(localStorage.getItem("am-tema")); } catch { aplicarTema(null); }
-$("tema").onclick = () => {
-  const oscuro = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  const nuevo = oscuro ? "light" : "dark"; aplicarTema(nuevo);
-  try { localStorage.setItem("am-tema", nuevo); } catch {}
-};
 const haceCuanto = s => {
   if (!s) return "";
   const min = Math.round((Date.now() - new Date(s).getTime()) / 60000);
@@ -53,6 +42,7 @@ function etiquetaFila(c) {
 }
 function pintarLista() {
   const ul = $("convs");
+  const foco = ul.contains(document.activeElement) ? document.activeElement.closest("[data-k]")?.dataset.k : null;
   if (!st.convs.length) {
     ul.innerHTML = `<li class="vacio"><i class="ph ph-tray" aria-hidden="true"></i><b>Todavía no hay mensajes</b><span>Cuando un comprador te escriba por Marketplace, aparece aquí.</span></li>`;
     return;
@@ -69,6 +59,7 @@ function pintarLista() {
         <span class="conv-vista">${c.sin_leer ? '<span class="sr">Mensaje nuevo: </span>' : ""}${esc(vista)}</span>
       </span></button></li>`;
   }).join("");
+  if (foco) (ul.querySelector(`[data-k="${CSS.escape(foco)}"]`) || ul.querySelector("[data-k]"))?.focus({preventScroll:true});
 }
 
 /* ---------- conversación ---------- */
@@ -127,7 +118,7 @@ function pintarHilo(nueva = false) {
       <button type="button" class="btn btn-ghost btn-icon volver" id="volver" aria-label="Volver a la lista"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
       ${c.foto ? `<img src="${esc(c.foto)}" alt="">` : ""}
       <div class="hilo-tit"><h2 id="hilo-t">${esc(c.comprador)}</h2><p>${esc(c.titulo)}${info ? ` · <b>${info}</b>` : ""}</p></div>
-      ${p && p.url ? `<a class="btn btn-sm btn-ghost" href="${esc(p.url)}" target="_blank" rel="noopener" title="Ver publicación"><i class="ph ph-arrow-square-out" aria-hidden="true"></i><span class="txt-largo">Ver publicación</span><span class="sr"> (se abre en otra pestaña)</span></a>` : ""}
+      ${p && p.url ? `<a class="btn btn-sm btn-ghost" href="${esc(p.url)}" target="_blank" rel="noopener" title="Ver publicación" aria-label="Ver publicación (se abre en otra pestaña)"><i class="ph ph-arrow-square-out" aria-hidden="true"></i><span class="txt-largo">Ver publicación</span><span class="sr"> (se abre en otra pestaña)</span></a>` : ""}
     </div>
     <div class="hilo-scroll">
       <ol class="burbujas" role="log" aria-labelledby="hilo-t" tabindex="0" data-n="${c.mensajes.length}">${c.mensajes.map(burbuja).join("") || vacioHilo()}</ol>
@@ -230,9 +221,11 @@ $("panel-hilo").addEventListener("submit", async e => {
   try {
     const j = await api("/api/mensajes/enviar", { clave: k, texto });
     const ta2 = $("texto");
-    if (ta2 && ta2.value.trim() === texto) { ta2.value = ""; delete st.borradores[k]; }  // lo escrito mientras tanto no se borra
+    if ((st.borradores[k] || "").trim() === texto) delete st.borradores[k];
+    if (st.sel === k && ta2?.value.trim() === texto) ta2.value = "";
     toast(window.PC_APAGADA ? "Lista. Se enviará cuando tu PC esté prendida." : j.ocupado ? "Lista. Sale en cuanto el navegador termine de publicar." : "Lista. Sale en unos minutos.");
-    await cargar(); $("texto")?.focus();
+    await cargar();
+    if (st.sel === k) $("texto")?.focus();
   } catch (err) { toast(err.message, "warning"); }
   finally { st.enviando = false; const b2 = $("enviar"); if (b2) { b2.disabled = false; b2.removeAttribute("aria-busy"); } }
 });
