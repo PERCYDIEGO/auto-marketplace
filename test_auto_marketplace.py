@@ -168,6 +168,23 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(inventario_resp.status_code, 200)
         inventario_resp.close()
 
+    def test_foto_retocada_con_respaldo_no_vuelve_de_drive(self):
+        import importar_drive
+        for nombre in ("Prenda_1_100.jpg", "1797693786050.jpg"):  # con número y sin él (clave por contenido)
+            tmp = self.tmp / nombre.split(".")[0]
+            tmp.mkdir()
+            (tmp / nombre).write_bytes(_jpeg((41, 31) if nombre[0] == "P" else (42, 32)))
+            with mock.patch.object(importar_drive, "_texto_ia", lambda fb, cfg: "Polo de algodón talla M"), \
+                    mock.patch.object(importar_drive, "_texto_ocr", lambda fotos: ""):
+                self.assertEqual(importar_drive.importar(tmp), 1)
+                d = max(almacen.todas(), key=lambda x: "prenda_f" in x["origen"])
+                almacen.actualizar(d["id"], lambda x: x.update(origen=x["origen"].replace("prenda_f", "prenda_z")))
+                foto = almacen.carpeta(d["id"]) / "01.jpg"
+                foto.rename(foto.with_name("01.jpg.bak.20261223"))
+                foto.write_bytes(_jpeg((43, 33)))
+                self.assertEqual(importar_drive.importar(tmp), 0)
+                self.assertEqual(almacen.leer(d["id"])["fotos"], ["01.jpg"])
+
     def test_precio_del_inventario_manda_sobre_drive_sin_cambios(self):
         import importar_drive
         tmp = self.tmp / "d"
