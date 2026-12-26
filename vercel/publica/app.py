@@ -600,7 +600,7 @@ def api_crear():
         d = almacen.actualizar(d["id"], lambda x: x.update(precio_manual=True))
     if request.form.get("cola") == "1":
         d = almacen.actualizar(d["id"], lambda x: x.update(
-            detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos."))
+            detalle="Pendiente: requiere una aprobación de admin."))
     return jsonify({"ok": True, "prenda": fichas_ui.resumen(d)})
 
 
@@ -652,7 +652,7 @@ def api_editar(pid: str):
         d = almacen.poner_estado(pid, "borrador", "")
     elif accion == "republicar":
         d = almacen.actualizar(pid, lambda x: x.update(
-            estado="borrador", detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos.",
+            estado="borrador", detalle="Pendiente: requiere una aprobación de admin.",
             aprobaciones=[], aprobado=None, aprobado_por=None))
     else:
         return _error("Acción no válida.")
@@ -754,6 +754,8 @@ def api_debate_precio(pid: str):
     rev = fuentes(d)
     if not rev["puede_opinar"]:
         return _error("Hacen falta 3 anuncios vigentes de Marketplace para pedir una opinión.", 409)
+    if nube.remoto():
+        return _error("El debate con las 3 IA corre en la PC de ModaTexStore; ábrelo desde el panel local.", 400)
     if corriendo():
         return _error("Hay una revisión en curso. Espera a que termine.", 409)
     if not _lanzar(["--debate-precio", "--ids", pid]):
@@ -763,6 +765,8 @@ def api_debate_precio(pid: str):
 
 @app.post("/api/precios/debates")
 def api_debate_lote():
+    if nube.remoto():
+        return _error("El debate con las 3 IA corre en la PC de ModaTexStore; ábrelo desde el panel local.", 400)
     if corriendo():
         return _error("Hay una revisión en curso. Espera a que termine.", 409)
     if not _lanzar(["--debate-precio"]):
@@ -882,12 +886,17 @@ def _titulo_unico(d: dict, titulo: str, otras: list[dict]) -> str:
     return con_codigo if repetido else titulo
 
 
-def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
-    """Valida y registra la aprobación dentro del candado de la ficha."""
+def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict], correo: str | None = None) -> None:
+    """Valida y registra la aprobación de un admin dentro del candado de la ficha.
+
+    Con una sola aprobación, quien aprueba tiene que ser admin (correo en CORREOS).
+    """
     if d.get("estado") not in ("borrador", "error"):
-        raise RechazoAprobacion("Esta prenda ya fue aprobada.")
+        raise RechazoAprobacion("Esta prenda ya fue aprobada.", 409)
     if d.get("posible_duplicado"):
         raise RechazoAprobacion("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
+    if nube.remoto() and (not correo or correo.lower() not in CORREOS):
+        raise RechazoAprobacion("Solo un admin puede aprobar. Ingresa con tu cuenta de administrador.", 403)
     v = cuerpo.get("precio")
     if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
         raise RechazoAprobacion("Escribe el precio en soles, solo números enteros.")
@@ -923,8 +932,9 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
         raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
     actuales = almacen.aprobaciones(d, f)
     if any(str(x.get("dispositivo_id")) == dispositivo for x in actuales):
-        raise RechazoAprobacion("Este celular ya aprobó esta prenda. Falta otro celular distinto.", 409)
-    aprobacion = {"dispositivo_id": dispositivo, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f), "fuentes": firma}
+        raise RechazoAprobacion("Esta prenda ya fue aprobada por un admin.", 409)
+    aprobacion = {"dispositivo_id": dispositivo, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f),
+                  "fuentes": firma, "admin": True, "correo": correo}
     if rev["estimado"]:
         aprobacion["estimado"] = True
     if "speech" in cuerpo:
@@ -938,9 +948,9 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
              aprobado=almacen.ahora() if completa else None,
              aprobado_por=[a["dispositivo_id"] for a in nuevas] if completa else None)
     if completa:
-        d.update(estado="en_cola", detalle="Aprobada por 2 celulares distintos")
+        d.update(estado="en_cola", detalle="Aprobada por un admin")
     else:
-        d["detalle"] = f"Aprobación 1 de {almacen.APROBACIONES_REQUERIDAS}: falta otro celular."
+        d["detalle"] = "Falta que un admin apruebe."
 
 
 @app.post("/api/inventario/<pid>")
@@ -1012,7 +1022,7 @@ def api_inventario_accion(pid: str):
             else:
                 actual["duplicado_descartado"] = duplicado["titulo"]
                 if almacen.puede_publicar(actual):
-                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por 2 celulares distintos")
+                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por un admin")
                 else:
                     almacen.cambiar_estado(actual, "borrador", "por aprobar")
 
@@ -1033,7 +1043,8 @@ def api_inventario_accion(pid: str):
     elif accion == "aprobar":
         try:
             otras = [p for p in almacen.todas() if p["id"] != pid and p.get("estado") != "descartado"]
-            d = almacen.actualizar(pid, lambda actual: _registrar_aprobacion(actual, cuerpo, otras))
+            d = almacen.actualizar(pid, lambda actual: _registrar_aprobacion(
+                actual, cuerpo, otras, session.get("correo")))
         except RechazoAprobacion as exc:
             return _error(str(exc), exc.codigo)
     elif accion == "speech":

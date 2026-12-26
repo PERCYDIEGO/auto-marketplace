@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const soles = n => "S/ " + Number(n || 0).toLocaleString("es-PE");
@@ -272,7 +272,7 @@ function precioFueraRango(precio, sug) {
 
 function textoAprobar(p, precio) {
   if (!p.revision_precio?.firma) return "Primero busca anuncios";
-  const verbo = p.aprobaciones ? "Aprobar" : "Aprobar";
+  const verbo = p.aprobaciones ? "Confirmar" : "Aprobar";
   return precio > 0 ? `${verbo} a ${soles(precio)}` : verbo;
 }
 
@@ -455,7 +455,7 @@ function fila(p) {
 
   let ops = "";
   if (p.estado === "en_cola") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="desaprobar" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Volver a revisar</button>`;
-  if (p.estado === "publicado") ops += `<a class="btn btn-sm btn-ghost" href="/cargar?editar=${encodeURIComponent(p.id)}"><i class="ph ph-pencil-simple" aria-hidden="true"></i>Editar ficha</a>`;
+  if (p.estado === "publicado") ops += `<a class="btn btn-sm btn-ghost" href="/?editar=${encodeURIComponent(p.id)}"><i class="ph ph-pencil-simple" aria-hidden="true"></i>Editar ficha</a>`;
   if (p.estado === "descartado") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Recuperar</button>`;
   if (p.estado === "por_quitar") ops += `<button type="button" class="btn btn-sm" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>No se vendió</button>`;
   if (p.estado === "vendido") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="republicar" data-id="${id}"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Publicar de nuevo</button>`;
@@ -945,7 +945,7 @@ async function aprobar(id, btn) {
       ...(speech ? { speech } : {}) });
     delete st.borradores[id];
     const hora = new Date().getHours(), fuera = hora < 8 || hora >= 21;
-    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). No aplica.`
+    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Falta la aprobación del admin.`
       : `Aprobada a ${soles(precio)}. ` + (fuera ? "Sube sola a Marketplace mañana desde las 8:00 a. m."
       : window.PC_APAGADA ? "Subirá a Marketplace cuando tu PC esté prendida." : "Sube sola a Marketplace en unos minutos."), "check-circle",
       { texto: "Deshacer", fn: () => accion(id, "desaprobar").catch(err => toast(err.message, "warning")) });
@@ -1037,10 +1037,10 @@ $("revision-filtros").onclick = e => {
 };
 
 if (PUBLICAR_PAGE) {
-  document.title = "Publicar y confirmar · ModaTexStore";
+  document.title = "Publicar y confirmar · ModaStore";
   $("flujo-publicar").hidden = false;
   $("t-inv").textContent = "Prendas listas para confirmar";
-  $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra las dos aprobaciones antes de publicar.";
+  $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra la aprobación del admin antes de publicar.";
   $("buscar").placeholder = "Buscar para confirmar";
   document.querySelectorAll(".nav a").forEach(a => a.removeAttribute("aria-current"));
   document.querySelector('.nav a[href="/publicar"]')?.setAttribute("aria-current", "page");
