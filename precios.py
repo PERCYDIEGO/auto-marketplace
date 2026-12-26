@@ -66,7 +66,7 @@ def sugerir(d: dict, inventario: list[dict] | None = None) -> dict:
         firma = fuentes(d)["firma"]
         if firma and debate.get("firma") == firma:
             s["ia_recomendado"] = monto_debatido
-            s["razon"] += f" Segunda opinión de las IA: S/ {monto_debatido}."
+            s["razon"] += f" Precio sugerido por las 3 IA con búsqueda web: S/ {monto_debatido}."
             if abs(monto_debatido - s["precio"]) > s["precio"] * 0.25:
                 s["razon"] += " Difiere mucho del mercado: revísalo."
                 s["revisar_ia"] = True

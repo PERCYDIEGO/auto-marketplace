@@ -226,7 +226,9 @@ function fuentesPrecio(p) {
           ${argumentos ? `<ul class="debate-argumentos">${argumentos}</ul>` : ""}
           ${sug.razon ? `<p class="hint">${esc(sug.razon)}</p>` : ""}
           <div class="ops">${buscarVisible ? "" : buscar}
-            ${r.puede_opinar ? `<button type="button" class="btn btn-sm" data-debate-precio="${id}"${st.publicador ? " disabled" : ""}>${r.debate || r.debate_viejo ? "Pedir opinión nueva" : "Pedir opinión a la IA"}</button>` : ""}
+            ${r.puede_opinar ? `<button type="button" class="btn btn-sm" 
+data-debate-precio="${id}"${st.publicador ? " disabled" : ""}${REMOTO ? ` title="El debate con las 3 IA corre en la PC; ábrelo desde el panel local"` : 
+""}>${r.debate || r.debate_viejo ? "Pedir opinión nueva" : "Pedir opinión a la IA"}</button>` : ""}
             ${r.busqueda ? `<a class="btn btn-sm btn-ghost" id="ap-busqueda-${id}" href="${esc(r.busqueda)}" target="_blank" rel="noopener">Abrir búsqueda <span aria-hidden="true">↗</span></a>` : ""}
           </div>
         </div>
@@ -270,7 +272,7 @@ function precioFueraRango(precio, sug) {
 
 function textoAprobar(p, precio) {
   if (!p.revision_precio?.firma) return "Primero busca anuncios";
-  const verbo = p.aprobaciones ? "Confirmar" : "Aprobar";
+  const verbo = p.aprobaciones ? "Aprobar" : "Aprobar";
   return precio > 0 ? `${verbo} a ${soles(precio)}` : verbo;
 }
 
@@ -406,7 +408,7 @@ function filaAprobar(p) {
         <div class="ops ap-ops-principal">
           ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${!p.revision_precio?.firma || st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
           <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
-          ${duplicado ? "" : `<p class="hint aprobacion-paso">${p.aprobaciones ? "Falta aprobar en otro celular distinto" : "Falta aprobar en 2 celulares"}</p>`}
+          ${duplicado ? "" : `<p class="hint aprobacion-paso">${p.aprobaciones ? "Falta que un admin apruebe" : "Falta que un admin apruebe"}</p>`}
         </div>
         <details class="ap-desc" data-desc="${id}">
           <summary><i class="ph ph-text-align-left" aria-hidden="true"></i>Descripción <small>(se publica así · toca para revisar)</small></summary>
@@ -943,7 +945,7 @@ async function aprobar(id, btn) {
       ...(speech ? { speech } : {}) });
     delete st.borradores[id];
     const hora = new Date().getHours(), fuera = hora < 8 || hora >= 21;
-    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Continúa desde otro celular.`
+    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). No aplica.`
       : `Aprobada a ${soles(precio)}. ` + (fuera ? "Sube sola a Marketplace mañana desde las 8:00 a. m."
       : window.PC_APAGADA ? "Subirá a Marketplace cuando tu PC esté prendida." : "Sube sola a Marketplace en unos minutos."), "check-circle",
       { texto: "Deshacer", fn: () => accion(id, "desaprobar").catch(err => toast(err.message, "warning")) });
