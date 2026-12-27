@@ -358,7 +358,7 @@ def _categoria(d: dict, cfg: dict) -> str:
 CIERRES = [
     "{listo} para entrega inmediata.",
     "Ideal para el día a día.",
-    "Producción propia, con buen acabado.",
+    "Marca reconocida, con estilo único.",
 ]
 
 

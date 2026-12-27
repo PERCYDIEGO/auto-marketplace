@@ -288,10 +288,10 @@ async function guardar(cola) {
     let guardada = null;
     if (st.editando) {
       guardada = (await api(`/api/prendas/${st.editando.id}`, { accion: "ficha", ficha: fichaActual(), fotos_rol: st.fotos_rol })).prenda;
-      toast(cola ? "Cambios guardados. Necesita 2 aprobaciones desde celulares distintos." : "Cambios guardados.");
+      toast(cola ? "Cambios guardados. Falta que un admin los apruebe." : "Cambios guardados.");
     } else if (st.captura_id) {
       guardada = (await api("/api/prendas/" + st.captura_id, { accion: "ficha", ficha: fichaActual(), fotos_rol: st.fotos_rol })).prenda;
-      toast(cola ? "Fotos cargadas y borrador guardado. Apruébalo desde 2 celulares distintos." : "Fotos cargadas y borrador guardado.");
+      toast(cola ? "Fotos cargadas y borrador guardado. Falta que un admin lo apruebe." : "Fotos cargadas y borrador guardado.");
     } else {
       const fd = new FormData();
       st.fotos.forEach(f => fd.append("fotos", f.file));
@@ -302,7 +302,7 @@ async function guardar(cola) {
       // valida en Inventario con anuncios comparables antes de aprobar.
       fd.append("cola", cola && Number(fichaActual().precio) > 0 ? "1" : "0");
       guardada = (await api("/api/prendas", fd)).prenda;
-      toast(cola ? "Borrador guardado. Necesita 2 aprobaciones desde celulares distintos antes de publicar." : "Borrador guardado.");
+      toast(cola ? "Borrador guardado. Falta que un admin lo apruebe antes de publicar." : "Borrador guardado.");
     }
     limpiar();
     if (guardada?.id) {

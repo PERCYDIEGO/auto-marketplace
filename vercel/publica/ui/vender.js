@@ -246,7 +246,7 @@ function sincronizar() {
     <div class="vd-carrusel"${p.fotos.length > 1 ? "" : " hidden"}><button class="btn" type="button" id="vd-foto-anterior" aria-label="Foto anterior">‹</button>
       <span id="vd-foto-contador" aria-live="polite"></span><button class="btn" type="button" id="vd-foto-siguiente" aria-label="Foto siguiente">›</button></div></div>
     <div class="vd-informacion"><p class="vd-precio">${esc(soles(p))}</p>
-      ${faltan(p) ? `<p class="vd-faltan" role="status">Falta ${faltan(p)} aprobación${faltan(p) === 1 ? "" : "es"} de otro celular${p.aprobaciones ? " para poder publicar" : ""}.</p>` : ""}
+      ${faltan(p) ? `<p class="vd-faltan" role="status">Falta la aprobación del admin para poder publicar.</p>` : ""}
       <p class="vd-meta">${esc([p.talla && "Talla " + p.talla, p.condicion].filter(Boolean).join(" · "))}</p>
       <h2 id="vd-titulo-ficha" tabindex="-1">${esc(titulo(p))}</h2>
       <p class="hint">Consulta antes de rebajar</p>

@@ -192,7 +192,7 @@ async function cargar(nueva = false) {
     if (st.sel && !conv(st.sel)) st.sel = null;
     pintarLista(); pintarHilo(nueva);
     const n = j.sin_leer || 0;
-    document.title = (n ? `(${n}) ` : "") + "Mensajes · ModaStore";
+    document.title = (n ? `(${n}) ` : "") + "Mensajes · ModaTexStore";
     document.querySelectorAll("[data-nav-num]").forEach(b => { b.hidden = !n; b.textContent = n; b.setAttribute("aria-label", `${n} sin leer`); });
   } catch (e) {
     const corte = e.red ? "Sin conexión" : "No se pudo actualizar";
