@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es-PE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ encabezado }} | ModaTexStore</title>
+  <meta name="description" content="{{ descripcion }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ModaTexStore">
+  <meta property="og:title" content="{{ encabezado }} | ModaTexStore">
+  <meta property="og:description" content="{{ descripcion }}">
+  <meta property="og:image" content="{{ imagen }}">
+  <meta property="og:url" content="{{ canonica }}">
+  <meta name="theme-color" content="#D7000F">
+  {% if error %}<meta name="robots" content="noindex">{% endif %}
+  <link rel="canonical" href="{{ canonica }}">
+  <link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/ui/fuentes/Archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/ui/tienda.css">
+</head>
+<body>
+{% macro icono_whatsapp() -%}
+  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M186.68,146.63l-32-16a6,6,0,0,0-6,.38L133,141.46A42.49,42.49,0,0,1,114.54,123L125,107.33a6,6,0,0,0,.38-6l-16-32A6,6,0,0,0,104,66a38,38,0,0,0-38,38,86.1,86.1,0,0,0,86,86,38,38,0,0,0,38-38A6,6,0,0,0,186.68,146.63ZM152,178a74.09,74.09,0,0,1-74-74,26,26,0,0,1,22.42-25.75l12.66,25.32-10.39,15.58a6,6,0,0,0-.54,5.63,54.43,54.43,0,0,0,29.07,29.07,6,6,0,0,0,5.63-.54l15.58-10.39,25.32,12.66A26,26,0,0,1,152,178ZM128,26A102,102,0,0,0,38.35,176.69L26.73,211.56a14,14,0,0,0,17.71,17.71l34.87-11.62A102,102,0,1,0,128,26Zm0,192a90,90,0,0,1-45.06-12.08,6.09,6.09,0,0,0-3-.81,6.2,6.2,0,0,0-1.9.31L40.65,217.88a2,2,0,0,1-2.53-2.53L50.58,178a6,6,0,0,0-.5-4.91A90,90,0,1,1,128,218Z"/></svg>
+{%- endmacro %}
+{% macro contacto(p, clase) -%}
+  {% set enlace = contactos[p.id] %}
+  {% set texto = enlace.texto_ficha if enlace and clase == 'btn' else enlace.texto if enlace %}
+  {% if enlace %}
+  <a class="{{ clase }}" href="{{ enlace.url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ texto }}: {{ p.nombre }}, S/ {{ p.precio }}">{% if enlace.whatsapp %}{{ icono_whatsapp() }}{% endif %}{{ texto }}</a>
+  {% endif %}
+{%- endmacro %}
+{% macro medida(p) -%}
+  {% if p.talla %}Talla {{ p.talla }}{% else %}Consulta la talla{% endif %}{% if p.color %}, color {{ p.color }}{% endif %}
+{%- endmacro %}
+<a class="saltar" href="#prendas">Saltar a las prendas</a>
+<header>
+  <div class="w">
+    <a class="marca" href="{{ url_for('tienda') }}"><img src="/ui/logo.svg" width="52" height="52" alt="">ModaTexStore</a>
+    <nav>
+      {% if tarjetas or prenda or error %}
+      <a href="{{ url_for('tienda') }}#prendas">Prendas</a>
+      <a href="{{ url_for('tienda') }}#comprar">Cómo comprar</a>
+      {% endif %}
+      {% if tiktok %}<a href="{{ tiktok }}" target="_blank" rel="noopener noreferrer">TikTok</a>{% endif %}
+    </nav>
+    {% if whatsapp %}<a class="btn" href="{{ contactos[prenda.id].url if prenda else whatsapp }}" target="_blank" rel="noopener noreferrer">{{ icono_whatsapp() }}WhatsApp</a>{% endif %}
+  </div>
+</header>
+<main>
+  {% if prenda %}
+  <section class="w ficha" id="prendas" tabindex="-1">
+    <div class="ficha-datos">
+      <h1>{{ prenda.nombre }}</h1>
+      <p class="precio">S/ {{ prenda.precio }}</p>
+      <p class="meta">{{ medida(prenda) }}</p>
+      {% if prenda.estado_prenda %}<p class="meta">{{ prenda.estado_prenda }}</p>{% endif %}
+      <p class="meta">Entrega solo por delivery</p>
+      {{ contacto(prenda, 'btn') }}
+      {% if contactos[prenda.id] and contactos[prenda.id].ayuda %}<p class="meta ayuda">{{ contactos[prenda.id].ayuda }}</p>{% endif %}
+      <a class="volver" href="{{ url_for('tienda') }}#prendas">Ver todas las prendas</a>
+    </div>
+    <div class="ficha-fotos"{% if prenda.fotos|length > 1 %} tabindex="0" role="group" aria-label="Fotos de la prenda"{% endif %}>
+      {% for foto in prenda.fotos %}
+      <img src="{{ url_for('foto_publica', pid=prenda.id, nombre=foto) }}" alt="{{ prenda.nombre }}, foto {{ loop.index }}" width="600" height="800"{% if not loop.first %} loading="lazy"{% endif %}>
+      {% endfor %}
+    </div>
+  </section>
+  {% elif error %}
+  <section class="w ficha-aviso" id="prendas" tabindex="-1">
+    <h1>{{ encabezado }}</h1>
+    {% if reintentar %}<a class="btn" href="{{ reintentar }}">Volver a intentar</a>
+    {% else %}<p>Mira las que siguen a la venta.</p>
+    <a class="btn" href="{{ url_for('tienda') }}">Ver todas las prendas</a>{% endif %}
+  </section>
+  {% else %}
+  <section class="hero"{% if not tarjetas %} id="prendas" tabindex="-1"{% endif %}>
+    <div class="w tx">
+      <h1>{{ encabezado }}</h1>
+      {% if tarjetas %}
+      <div>
+        <p>{{ introduccion }}</p>
+        <a class="btn" href="#prendas">{{ 'Ver 1 prenda' if tarjetas|length == 1 else 'Ver las ' ~ tarjetas|length ~ ' prendas' }}</a>
+      </div>
+      {% elif whatsapp or tiktok %}
+      <div><a class="btn" href="{{ whatsapp or tiktok }}" target="_blank" rel="noopener noreferrer">{{ 'Escríbenos por WhatsApp' if whatsapp else 'Síguenos en TikTok' }}</a></div>
+      {% endif %}
+    </div>
+    {% if tarjetas %}
+    <div class="barra"></div>
+    <div class="riel" role="group" aria-label="Prendas destacadas">
+      {% for p in tarjetas[:5] %}
+      <a class="cuelga" href="{{ url_for('prenda_publica', pid=p.id) }}">
+        <svg viewBox="0 0 64 58" fill="none" stroke="#1E2832" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M32 34V26c8-3 10-9 9-14a9 9 0 0 0-18 1M32 34L5 56M32 34l27 22"/></svg>
+        <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0]) }}" alt="{{ p.nombre }}" width="240" height="320">
+        <span class="et">S/ {{ p.precio }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  {% if tarjetas %}
+  <section class="w prendas" id="prendas" tabindex="-1">
+    <h2>Todas las prendas</h2>
+    <ul class="grid" role="list">
+      {% for p in tarjetas %}
+      <li class="carta">
+        <a class="ver" href="{{ url_for('prenda_publica', pid=p.id) }}">
+          <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0]) }}" alt="" width="300" height="400" loading="lazy">
+          <span class="precio">S/ {{ p.precio }}</span><span class="nom">{{ p.nombre }}</span><span class="meta">{{ medida(p) }}</span>
+        </a>
+        {{ contacto(p, 'btn2') }}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  <section class="pasos" id="comprar">
+    <div class="w">
+      <h2>Cómo comprar</h2>
+      <ol>
+        <li><b>Elige tu prenda</b>Mira la talla, el color y el precio.</li>
+        {% if whatsapp %}<li><b>Escríbenos por WhatsApp</b>El mensaje sale listo con la prenda que elegiste.</li>
+        {% else %}<li><b>Escríbele a la vendedora</b>Abre el enlace de la prenda y pregúntale por ella.</li>{% endif %}
+        <li><b>Recíbela por delivery</b>Coordinas el pago y la dirección con la vendedora{{ ' en el mismo chat' if whatsapp }}.</li>
+      </ol>
+    </div>
+  </section>
+  {% endif %}
+  {% endif %}
+</main>
+<footer class="pie{% if tarjetas %} pie-tienda{% endif %}">
+  <div class="w">
+    {% if whatsapp %}<a href="{{ whatsapp }}" target="_blank" rel="noopener noreferrer"><img src="/ui/whatsapp.svg" alt="WhatsApp" width="24" height="24">{{ celular }}</a>{% endif %}
+    {% if tiktok %}<a href="{{ tiktok }}" target="_blank" rel="noopener noreferrer">TikTok @{{ usuario_tiktok }}</a>{% endif %}
+    <a href="{{ url_for('entrar') }}">Acceso del equipo</a>
+    <span class="fir">Hecho por <img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></span>
+  </div>
+</footer>
+</body>
+</html>
