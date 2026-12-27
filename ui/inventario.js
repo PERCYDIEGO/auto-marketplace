@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const soles = n => "S/ " + Number(n || 0).toLocaleString("es-PE");
 const PUBLICAR_PAGE = location.pathname === "/publicar";
-const st = { prendas: [], firma: "", filtro: PUBLICAR_PAGE ? "aprobar" : "publicado", q: "", publicador: null, valores: {}, enVuelo: new Set(), error: false, resumenDicho: "" };
+const st = { prendas: [], firma: "", filtro: PUBLICAR_PAGE ? "aprobar" : "publicado", ordenar: "reciente", q: "", publicador: null, valores: {}, enVuelo: new Set(), error: false, resumenDicho: "" };
 let cargaInventario = 0;
 
 /* ---------- utilidades ---------- */
@@ -89,8 +89,8 @@ const MEMORIA = "modastore-" + location.pathname;
 const NO_GUARDAR = ["speechOcupado", "speechError", "confirmacion", "estimado"];
 function recordar() {
   if (!st.filtroElegido) return;
-  const { filtro, revision, q, valores, borradores } = st;
-  try { sessionStorage.setItem(MEMORIA, JSON.stringify({ filtro, revision, q, valores, borradores }, (k, v) => NO_GUARDAR.includes(k) ? undefined : v)); } catch { /* sin almacenamiento: sigue en memoria */ }
+  const { filtro, revision, ordenar, q, valores, borradores } = st;
+  try { sessionStorage.setItem(MEMORIA, JSON.stringify({ filtro, revision, ordenar, q, valores, borradores }, (k, v) => NO_GUARDAR.includes(k) ? undefined : v)); } catch { /* sin almacenamiento: sigue en memoria */ }
 }
 function recuperar() {
   try {
@@ -98,7 +98,7 @@ function recuperar() {
     if (!m) return;
     st.valores = m.valores || {}; st.borradores = m.borradores || {};
     if (new URLSearchParams(location.search).has("foco") || !FILTROS.some(f => f[0] === m.filtro)) return;
-    st.filtro = m.filtro; st.revision = m.revision; st.q = $("buscar").value = m.q || ""; st.filtroElegido = true;
+    st.filtro = m.filtro; st.revision = m.revision; st.ordenar = m.ordenar || "reciente"; st.q = $("buscar").value = m.q || ""; st.filtroElegido = true;
   } catch { /* memoria dañada: se empieza de cero */ }
 }
 
@@ -195,6 +195,7 @@ function fuentesPrecio(p) {
   const opiniones = informe.opiniones || [], errores = informe.errores || [];
   const consultando = st.publicador?.modo === "debate" && st.publicador.actual === p.id;
   const montos = opiniones.map(o => Number(o.precio));
+  const avisoBase = r.base_insuficiente ? " Menos de 3 comparables vigentes en Marketplace: estimado por las 3 IA con búsqueda web, no un precio de mercado confirmado." : "";
   let estado = "Aún no pediste opinión a las IA. Puedes aprobar sin ella.";
   if (consultando) estado = "Consultando a las IA… Puede tardar unos minutos. Puedes seguir con otra prenda.";
   else if (r.debate_viejo) estado = "Los anuncios cambiaron. Esta opinión ya no cuenta.";
@@ -202,6 +203,7 @@ function fuentesPrecio(p) {
   else if (montos.length >= 3) estado = `Las 3 IA dieron precios muy distintos: de ${soles(Math.min(...montos))} a ${soles(Math.max(...montos))}. No cambian tu precio.`;
   else if (montos.length) estado = `Respondieron ${montos.length} de 3 IA. Falta completar la opinión.`;
   else if (errores.length) estado = "Ninguna IA respondió. El precio no cambió.";
+  estado += avisoBase;
 
   const mercado = !n ? "Sin anuncios" : m.fija ? `${n} anuncios · fija el precio`
     : m.nueva ? `${Number(sug.nuevas) || 0} de los ${Number(sug.min_nuevas) || 5} anuncios “nuevo” que hacen falta · guía` : `${n} anuncios · guía`;
@@ -416,7 +418,7 @@ function filaAprobar(p) {
         <div class="ops ap-ops-principal">
           ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${!p.revision_precio?.firma || st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
           <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
-          ${duplicado ? "" : `<p class="hint aprobacion-paso">${p.aprobaciones ? "Falta aprobar en otro celular distinto" : "Falta aprobar en 2 celulares"}</p>`}
+          ${duplicado ? "" : `<p class="hint aprobacion-paso">Falta que un admin apruebe</p>`}
         </div>
         <details class="ap-desc" data-desc="${id}">
           <summary><i class="ph ph-text-align-left" aria-hidden="true"></i>Descripción <small>(se publica así · toca para revisar)</small></summary>
@@ -580,6 +582,9 @@ function pintar() {
   const lista = st.prendas.filter(fn).filter(p => !PUBLICAR_PAGE || st.filtro !== "aprobar" || st.revision === "todas"
     || claseRevision(p) === st.revision).filter(p => !q || [p.ficha.titulo, p.clave_drive, p.codigo_prenda]
     .some(valor => String(valor || "").toLowerCase().includes(q)));
+  const nro = p => p.numero_prenda || 0, soles_ = p => Number(p.ficha.precio) || 0;
+  lista.sort({ antigua: (a, b) => nro(a) - nro(b), "precio-asc": (a, b) => soles_(a) - soles_(b),
+    "precio-desc": (a, b) => soles_(b) - soles_(a) }[st.ordenar] || ((a, b) => nro(b) - nro(a)));
   st.aprobacionesVisibles = lista.filter(POR_APROBAR);
   const enlazada = st.focoInicialResuelto ? -1 : lista.findIndex(p => p.id === new URLSearchParams(location.search).get("foco"));
   st.tope = Math.max(st.tope || TANDA, enlazada + 1);
@@ -956,7 +961,7 @@ async function aprobar(id, btn) {
       ...(speech ? { speech } : {}) });
     delete st.borradores[id];
     const hora = new Date().getHours(), fuera = hora < 8 || hora >= 21;
-    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Continúa desde otro celular.`
+    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Falta la aprobación del admin.`
       : `Aprobada a ${soles(precio)}. ` + (fuera ? "Sube sola a Marketplace mañana desde las 8:00 a. m."
       : window.PC_APAGADA ? "Subirá a Marketplace cuando tu PC esté prendida." : "Sube sola a Marketplace en unos minutos."), "check-circle",
       { texto: "Deshacer", fn: () => accion(id, "desaprobar").catch(err => toast(err.message, "warning")) });
@@ -1040,6 +1045,7 @@ $("buscar").oninput = e => {
   if (PUBLICAR_PAGE && st.q.trim()) st.revision = "todas";
   pintar();
 };
+$("ordenar").onchange = e => { st.ordenar = e.target.value; st.tope = TANDA; pintar(); };
 $("revision-filtros").onclick = e => {
   const b = e.target.closest("button[data-revision]");
   if (!b) return;
@@ -1054,7 +1060,7 @@ if (PUBLICAR_PAGE) {
   $("resumen-aprobacion").hidden = false;
   $("control-publicacion").hidden = false;
   $("t-inv").textContent = "Prendas listas para confirmar";
-  $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra las dos aprobaciones antes de publicar.";
+  $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra la aprobación del admin antes de publicar.";
   $("buscar").placeholder = "Buscar para confirmar";
   document.querySelectorAll(".nav a").forEach(a => a.removeAttribute("aria-current"));
   document.querySelector('.nav a[href="/publicar"]')?.setAttribute("aria-current", "page");

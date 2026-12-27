@@ -7,10 +7,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="/ui/tema.js?v=20261227modatexstore22"></script>
+<script src="/ui/tema.js?v=20261227modatexstore24"></script>
 <link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/ui/icon-180.png">
-<link rel="stylesheet" href="/ui/estilo.css?v=20261227inventario23">
+<link rel="stylesheet" href="/ui/estilo.css?v=20261227modatexstore24">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
@@ -35,8 +35,8 @@
   <h1 class="sr">Inventario</h1>
 
   <section class="flujo-publicar card" id="flujo-publicar" aria-labelledby="titulo-flujo-publicar" hidden>
-    <div class="flujo-publicar-cab"><span class="num">2</span><div><span class="paso">Paso de confirmación</span><h1 id="titulo-flujo-publicar">Publicar y confirmar</h1><p>Confirma solo cuando el precio tenga evidencia y la prenda tenga dos aprobaciones independientes.</p></div></div>
-    <div class="flujo-pasos" aria-label="Pasos para publicar"><span class="activo"><b>1</b>Revisar ficha IA</span><span class="activo"><b>2</b>Validar precio</span><span><b>3</b>Aprobar desde 2 celulares</span><span><b>4</b>Publicar</span></div>
+    <div class="flujo-publicar-cab"><span class="num">2</span><div><span class="paso">Paso de confirmación</span><h1 id="titulo-flujo-publicar">Publicar y confirmar</h1><p>Confirma solo cuando el precio tenga evidencia y la prenda tenga la aprobación del admin.</p></div></div>
+    <div class="flujo-pasos" aria-label="Pasos para publicar"><span class="activo"><b>1</b>Revisar ficha IA</span><span class="activo"><b>2</b>Validar precio</span><span><b>3</b>Aprobación del admin</span><span><b>4</b>Publicar</span></div>
     <div id="revision-filtros" role="group" aria-label="Filtrar por fuentes del precio" style="margin-top:16px" hidden>
       <p class="hint" id="revision-resumen" aria-live="polite"></p>
       <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px">
@@ -67,9 +67,9 @@
   <section class="card" aria-labelledby="t-inv">
     <div class="card-head">
       <div><h2 id="t-inv">Prendas publicadas</h2><p>Publicaciones confirmadas en Marketplace.</p></div>
-      <div class="acc"><button type="button" class="btn btn-sm" id="mercado" hidden aria-describedby="mercado-ayuda"><i class="ph ph-storefront" aria-hidden="true"></i><span id="mercado-txt">Buscar precios</span></button><button type="button" class="btn btn-sm" id="debates-precio" hidden>Debatir precios con fuentes</button><span class="sr" id="mercado-ayuda">Busca anuncios en Marketplace Lima de prendas comparables.</span><label class="buscar"><i class="ph ph-magnifying-glass" aria-hidden="true"></i><span class="sr">Buscar prenda</span><input class="input" id="buscar" type="search" placeholder="Buscar prenda" autocomplete="off"></label></div>
+      <div class="acc"><button type="button" class="btn btn-sm" id="mercado" hidden aria-describedby="mercado-ayuda"><i class="ph ph-storefront" aria-hidden="true"></i><span id="mercado-txt">Buscar precios</span></button><button type="button" class="btn btn-sm" id="debates-precio" hidden>Debatir precios con fuentes</button><span class="sr" id="mercado-ayuda">Busca anuncios en Marketplace Lima de prendas comparables.</span><select class="input" id="ordenar" aria-label="Ordenar prendas"><option value="reciente">Recientes primero</option><option value="antigua">Antiguas primero</option><option value="precio-asc">Menor precio</option><option value="precio-desc">Mayor precio</option></select><label class="buscar"><i class="ph ph-magnifying-glass" aria-hidden="true"></i><span class="sr">Buscar prenda</span><input class="input" id="buscar" type="search" placeholder="Buscar prenda" autocomplete="off"></label></div>
     </div>
-    <div class="aviso aviso-warn doble-aprobacion" id="control-publicacion" role="note" hidden><i class="ph ph-shield-check" aria-hidden="true"></i><div><b>Control de publicación</b><p>Cada prenda necesita dos aprobaciones independientes. La segunda debe hacerse desde otro celular; una misma persona no puede completar ambas desde el mismo dispositivo.</p></div></div>
+    <div class="aviso aviso-warn doble-aprobacion" id="control-publicacion" role="note" hidden><i class="ph ph-shield-check" aria-hidden="true"></i><div><b>Control de publicación</b><p>Cada prenda necesita la aprobación de un admin antes de publicarse.</p></div></div>
     <div class="filtros" role="group" aria-label="Filtrar" id="filtros"></div>
     <p class="sr" role="status" id="inv-estado"></p>
     <div id="corte" role="status"></div>
@@ -90,7 +90,7 @@
 </dialog>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/inventario.js?v=20261227inventario23"></script>
-<script src="/ui/nav.js?v=20261227modatexstore22"></script>
+<script src="/ui/inventario.js?v=20261227modatexstore24"></script>
+<script src="/ui/nav.js?v=20261227modatexstore24"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import os
 import random
+import re
 import sys
 import time
 from datetime import datetime
@@ -157,7 +158,7 @@ def importar_entrada() -> int:
         lista = [(f"{i:02d}.jpg", fotos_mod.normalizar(p.read_bytes())) for i, p in enumerate(imgs[:10], 1)]
         d = almacen.crear(texto, f, lista)
         almacen.actualizar(d["id"], lambda x: x.update(
-            detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos."))
+            detalle="Pendiente: requiere una aprobación de admin."))
         hecha = c.with_name("_importadas")
         hecha.mkdir(exist_ok=True)
         c.rename(hecha / f"{c.name}-{d['id']}")
@@ -196,9 +197,15 @@ def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> Non
         cid = p.get("cuenta_fb")
         if not cid or not cuenta_en_uso or cid == cuenta_en_uso:
             return False
-        detalle = (f"Se publicó con otra cuenta de Facebook ({cid}); conéctala para quitarla o cambiar su precio.")
-        almacen.actualizar(p["id"], lambda d: d.update(detalle=detalle))
+        fallo(p, f"Se publicó con otra cuenta de Facebook ({cid}); conéctala para quitarla o cambiar su precio.")
         return True
+
+    def fallo(p, detalle):
+        # Relanzada: queda en «Con error» para decidir ahí, no en cola reabriendo Chrome cada 15 min.
+        if p.get("estado") in ("en_cola", "borrador", "error"):
+            almacen.poner_estado(p["id"], "error", detalle)
+        else:
+            almacen.actualizar(p["id"], lambda d: d.update(detalle=detalle))
 
     for p in quitar:
         if otra_cuenta(p):
@@ -228,17 +235,33 @@ def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> Non
         f = p["ficha"]
         log(f"$ {f['titulo']}: actualizando precio a S/ {f['precio']}")
         try:
+            relanzada = p.get("estado") != "publicado"
+            if relanzada and (errores := fichas.validar(f)):
+                raise ErrorMarketplace(" ".join(errores))
             if titulo_repetido(p) and not p.get("url"):
                 raise ErrorMarketplace("Otra prenda publicada tiene el mismo título y esta no tiene enlace guardado.")
             bot.cambiar_precio(p.get("url", ""), f["titulo"], f["precio"], f.get("descripcion", ""))
-            almacen.actualizar(p["id"], lambda d: (d.pop("precio_pendiente", None),
-                                                   d.update(detalle=f"precio actualizado a S/ {d['ficha']['precio']} en Marketplace")))
-            log("   ✓ Precio actualizado.")
+
+            def guardar(d):
+                if d["ficha"].get("precio") == f["precio"]:  # si cambió mientras se editaba, sigue pendiente
+                    d.pop("precio_pendiente", None)
+                else:
+                    d["precio_pendiente"] = True
+                d["detalle"] = f"precio actualizado a S/ {f['precio']} en Marketplace"
+                if relanzada:  # sin sumar a «intentos»: editar no es publicar y no gasta el tope
+                    d.update(estado="publicado", publicado=d.get("publicado") or almacen.ahora(),
+                             detalle="El anuncio ya existía: se editaron precio y descripción en Marketplace")
+                    if cuenta_en_uso:
+                        d["cuenta_fb"] = cuenta_en_uso
+
+            almacen.actualizar(p["id"], guardar)
+            log("   ✓ Anuncio existente editado." if relanzada else "   ✓ Precio actualizado.")
         except ErrorSesion:
             raise
         except (ErrorMarketplace, OSError, RuntimeError) as exc:
             bot.captura(almacen.carpeta(p["id"]) / "error.png")
-            almacen.actualizar(p["id"], lambda d: d.update(detalle=f"no se pudo cambiar el precio: {exc}"))
+            fallo(p, f"no se pudo cambiar el precio: {exc}" if not relanzada
+                  else f"Ya tiene un anuncio y no se pudo editar: {exc}")
             log(f"   ✗ {exc} Se reintenta en la próxima corrida.")
         time.sleep(random.uniform(10, 25))
 
@@ -462,7 +485,8 @@ def debate_precio(pid: str) -> int:
             continue
         rev = fuentes(d)
         anterior = d.get("debate_precio") or {}
-        completo = anterior.get("firma") == rev["firma"] and len(anterior.get("opiniones") or []) == 3
+        firma_actual = rev["firma"] or rev.get("firma_opinion", "")
+        completo = anterior.get("firma") == firma_actual and len(anterior.get("opiniones") or []) == 3
         if rev["puede_opinar"] and (pid or not completo):
             candidatas.append((d, rev))
 
@@ -472,8 +496,10 @@ def debate_precio(pid: str) -> int:
             estado(modo="debate", actual=d["id"], hechas=hechas, total=len(candidatas))
             informe = debatir(d, rev)
 
-            def guardar(actual):
-                if actual.get("estado") in ("borrador", "error") and fuentes(actual)["firma"] == rev["firma"]:
+            def guardar(actual, rev=rev, informe=informe):
+                nueva = fuentes(actual)
+                if (actual.get("estado") in ("borrador", "error")
+                        and (nueva["firma"] or nueva.get("firma_opinion", "")) == (rev["firma"] or rev.get("firma_opinion", ""))):
                     actual["debate_precio"] = informe
 
             almacen.actualizar(d["id"], guardar)
@@ -580,14 +606,19 @@ def main() -> int:
         bloqueadas = [p for p in prendas if not publicacion_habilitada(p)]
         for p in bloqueadas:
             if p.get("estado") == "en_cola" and not p.get("posible_duplicado"):
-                almacen.poner_estado(p["id"], "borrador", "Bloqueada: requiere fuentes vigentes y dos aprobaciones.")
-            log(f"Bloqueada: {p['ficha'].get('titulo', '')} requiere fuentes vigentes y dos aprobaciones.")
+                almacen.poner_estado(p["id"], "borrador", "Bloqueada: requiere fuentes vigentes y la aprobación de un admin.")
+            log(f"Bloqueada: {p['ficha'].get('titulo', '')} requiere fuentes vigentes y la aprobación de un admin.")
         prendas = [p for p in prendas if publicacion_habilitada(p)]
     # Ajustes de lo ya publicado (desde Inventario o Drive): vendidas que se quitan y precios cambiados.
     # Se hacen a cualquier hora y no cuentan para el tope: no son publicaciones nuevas.
     quitar = [] if (ids or a.revisar) else [p for p in almacen.todas() if p.get("estado") == "por_quitar"]
     precios = [] if (ids or a.revisar) else [p for p in almacen.todas()
                                              if p.get("precio_pendiente") and p.get("estado") == "publicado"]
+    # La que ya tiene anuncio se edita, no se duplica: a cualquier hora y sin gastar el tope.
+    if not a.revisar:
+        existentes = [p for p in prendas if re.search(r"item/\d+|listing_id=\d+", p.get("url") or "")]
+        prendas = [p for p in prendas if p not in existentes]
+        precios += existentes
     if not prendas and not precios and not quitar:
         log("No hay prendas para publicar.")
         estado(terminado=True, total=0, hechas=0)
@@ -758,7 +789,7 @@ def publicar_mercadolibre(a) -> int:
     if not a.revisar:
         prendas = [p for p in prendas if p.get("estado") in ("en_cola", "borrador", "error") and publicacion_habilitada(p)]
         if not prendas:
-            log("No hay prendas con precio validado y dos aprobaciones para Mercado Libre.")
+            log("No hay prendas con precio validado y la aprobación de un admin para Mercado Libre.")
             return 0
 
     if a.revisar:
