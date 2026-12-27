@@ -186,14 +186,26 @@ class BotMarketplace:
 
     def ya_publicadas(self) -> str | None:
         """Texto de «Tus publicaciones» en Marketplace (en minúsculas), para no subir dos veces la misma prenda.
-        None si no se pudo leer: en ese caso se confía solo en el estado guardado de cada prenda."""
+        None si no se pudo leer entera: en ese caso no se sube nada nuevo."""
         try:
             self.page.goto(VENDIENDO, wait_until="domcontentloaded")
             _pausa(4, 6)
-            for _ in range(4):  # la lista carga al bajar
-                self.page.mouse.wheel(0, 4000)
+            if "login" in self.page.url or "checkpoint" in self.page.url:
+                return None
+            texto, quietas = "", 0
+            for _ in range(60):  # la lista carga al bajar: se sigue hasta que deja de crecer
+                fichas_ = self.page.get_by_text(re.compile(r"^Marcar como (vendido|disponible)$"))
+                n = fichas_.count()
+                if n:
+                    fichas_.nth(n - 1).scroll_into_view_if_needed()
+                self.page.keyboard.press("End")
                 _pausa(1.5, 2.5)
-            return " ".join(self.page.inner_text("body").lower().split())
+                nuevo = " ".join(self.page.inner_text("body").lower().split())
+                quietas = quietas + 1 if len(nuevo) <= len(texto) else 0
+                texto = nuevo
+                if quietas >= 4:
+                    return texto
+            return None
         except PlaywrightError:
             return None
 

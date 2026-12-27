@@ -660,6 +660,9 @@ def main() -> int:
             bot.abrir()
             ajustar(bot, quitar, precios)
             vistas = None if (a.revisar or not prendas) else bot.ya_publicadas()
+            if prendas and not a.revisar and not vistas:
+                log("No se pudo leer «Tus publicaciones»: las prendas nuevas siguen en cola para no repetir anuncios.")
+                prendas = []
             for n, p in enumerate(prendas, 1):
                 actual = almacen.leer(p["id"])
                 if not actual or actual.get("estado") not in ("en_cola", "borrador", "error") or not publicacion_habilitada(actual):

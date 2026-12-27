@@ -551,14 +551,21 @@ class ApiTests(unittest.TestCase):
         bot = mock.MagicMock()
         bot.__enter__.return_value = bot
         bot.sesion = {"cuenta": cuenta}
+        def publicador():
+            with mock.patch.object(sys, "argv", ["publicar_marketplace.py", "--ids", pid]), \
+                    mock.patch.multiple(pm, corriendo=mock.Mock(return_value=None), tomar_turno=mock.Mock(return_value=True),
+                                        reparar_trabadas=mock.Mock(), estado=mock.Mock(), log=mock.Mock(),
+                                        BotMarketplace=mock.Mock(return_value=bot)), \
+                    mock.patch.object(cuenta_facebook, "hipertex_ocupado", return_value=None), \
+                    mock.patch.object(almacen, "config", return_value={"ritmo": {"hora_desde": 0, "hora_hasta": 24}}):
+                self.assertEqual(pm.main(), 0)
+
+        bot.ya_publicadas.return_value = None  # no se pudo leer la lista: no se sube a ciegas
+        publicador()
+        bot.publicar.assert_not_called()
+        self.assertEqual(almacen.leer(pid)["estado"], "en_cola")
         bot.ya_publicadas.return_value = titulo.lower()
-        with mock.patch.object(sys, "argv", ["publicar_marketplace.py", "--ids", pid]), \
-                mock.patch.multiple(pm, corriendo=mock.Mock(return_value=None), tomar_turno=mock.Mock(return_value=True),
-                                    reparar_trabadas=mock.Mock(), estado=mock.Mock(), log=mock.Mock(),
-                                    BotMarketplace=mock.Mock(return_value=bot)), \
-                mock.patch.object(cuenta_facebook, "hipertex_ocupado", return_value=None), \
-                mock.patch.object(almacen, "config", return_value={"ritmo": {"hora_desde": 0, "hora_hasta": 24}}):
-            self.assertEqual(pm.main(), 0)
+        publicador()
         bot.llenar.assert_not_called()
         bot.publicar.assert_not_called()
         d = almacen.leer(pid)
@@ -964,6 +971,22 @@ class AutomaticoTests(unittest.TestCase):
         self._foto(self.tmp / "drive" / "lote" / "prenda_1_100.jpg")
         self.auto.importar_drive_nuevos()
         self.assertEqual([d["estado"] for d in almacen.todas()], ["borrador"])
+
+    def test_lee_todas_las_publicaciones_hasta_el_final(self):
+        import marketplace_bot as mb
+        for total, completa in ((30, True), (10_000, False)):
+            with self.subTest(total=total):
+                bot = mb.BotMarketplace.__new__(mb.BotMarketplace)
+                bot.page = mock.MagicMock(url="https://www.facebook.com/marketplace/you/selling")
+                vistas = [5]
+                bot.page.keyboard.press.side_effect = lambda _t: vistas.__setitem__(0, min(total, vistas[0] + 5))
+                bot.page.get_by_text.return_value.count.side_effect = lambda: vistas[0]
+                bot.page.inner_text.side_effect = lambda _s: " ".join(f"prenda-{n}" for n in range(vistas[0]))
+                with mock.patch.object(mb, "_pausa"):
+                    texto = bot.ya_publicadas()
+                self.assertEqual(texto is not None, completa)  # si no llegó al final, no se da por leída
+                if completa:
+                    self.assertIn("prenda-29", texto)
 
     def test_no_sube_lo_que_ya_esta_en_marketplace(self):
         import publicar_marketplace as pm
