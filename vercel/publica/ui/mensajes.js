@@ -83,7 +83,7 @@ function enviosHtml(c) {
   return c.envios.map(x => {
     const [ic, txt] = ESTADO_ENVIO[x.estado] || ESTADO_ENVIO.pendiente;
     let botones = "";
-    if (x.estado === "pendiente") botones = `<button type="button" class="btn btn-ghost btn-xs" data-cancelar="${esc(x.id)}">Cancelar</button>`;
+    if (x.estado === "pendiente") botones = `<button type="button" class="btn btn-ghost btn-xs" data-editar="${esc(x.id)}">Editar</button><button type="button" class="btn btn-ghost btn-xs" data-cancelar="${esc(x.id)}">Cancelar</button>`;
     if (x.estado === "error") botones = `<button type="button" class="btn btn-ghost btn-xs" data-reusar="${esc(x.id)}">Escribirla de nuevo</button><button type="button" class="btn btn-ghost btn-xs" data-descartar="${esc(x.id)}">Quitar aviso</button>`;
     if (x.estado === "sin_confirmar") botones = `<button type="button" class="btn btn-ghost btn-xs" data-descartar="${esc(x.id)}">Ya lo revisé</button>`;
     return `<li class="burb yo envio e-${esc(x.estado)}"><p>${esc(x.texto)}</p>
@@ -222,6 +222,17 @@ $("panel-hilo").addEventListener("click", async e => {
       else await api("/api/mensajes/descartar", { id: t.dataset.descartar });
     } catch (err) { toast(err.message, "warning"); }
     await cargar(); $("texto")?.focus(); return;
+  }
+  if (t.dataset.editar) {
+    // Se retira de la cola antes de editar: si la PC ya la tomó, el servidor avisa y no sale dos veces.
+    const k = st.sel, x = conv(k)?.envios.find(v => v.id === t.dataset.editar); if (!x) return;
+    t.disabled = true;
+    try {
+      await api("/api/mensajes/cancelar", { id: x.id });
+      if (st.sel === k) ponerTexto(x.texto); else escribir(k, [st.borradores[k], x.texto].filter(Boolean).join(" "));
+      toast("Edítala y toca Enviar: la anterior ya no sale.");
+    } catch (err) { toast(err.message, "warning"); }
+    await cargar(); return;
   }
   if (t.dataset.reusar) {
     const x = conv(st.sel)?.envios.find(v => v.id === t.dataset.reusar);

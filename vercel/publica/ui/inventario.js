@@ -647,9 +647,7 @@ async function cargar(manual = false, mantenerId = null) {
     if (PUBLICAR_PAGE && mantener && st.revision !== "todas" && st.revision !== claseRevision(mantener)) st.revision = "todas";
     if (!st.filtroElegido) {
       st.filtroElegido = true;
-      const fichaEnlazada = new URLSearchParams(location.search).has("foco");
-      st.revision = PUBLICAR_PAGE && !fichaEnlazada
-        ? (["con", "estimadas", "sin"].find(k => st.prendas.some(p => POR_APROBAR(p) && claseRevision(p) === k)) || "todas") : "todas";
+      st.revision = "todas";  // la prenda más nueva se ve primero, tenga fuentes o no
     }
     pintar();
     const foco = new URLSearchParams(location.search).get("foco");
