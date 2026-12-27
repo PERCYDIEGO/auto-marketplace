@@ -339,6 +339,7 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 
 /* ---------- inventario ---------- */
 .resumen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto auto; gap: 12px; }
+.resumen:has(> #resumen-aprobacion[hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dato { display: grid; grid-row: span 3; grid-template-rows: subgrid; align-content: start; gap: 4px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .dato span { font-size: 13px; color: var(--text-3); font-weight: 600; align-self: end; }
 .dato b { font-family: var(--font-display); font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }

@@ -1,4 +1,4 @@
-const CACHE = "auto-marketplace-shell-v22-modatexstore";
+const CACHE = "auto-marketplace-shell-v23-inventario";
 const VERSION = "20261227modatexstore22";
 const SHELL = ["/", "/vender", `/ui/vender.js?v=${VERSION}`, `/ui/estilo.css?v=${VERSION}`, `/ui/app.js?v=${VERSION}`, `/ui/tema.js?v=${VERSION}`, "/ui/licares.svg", "/ui/logo.svg", "/manifest.json"];
 self.addEventListener("install", event => {
