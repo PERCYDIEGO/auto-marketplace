@@ -207,6 +207,11 @@ def por_clave() -> dict[str, dict]:
     return salida
 
 
+def _versiones(ruta: Path) -> list[Path]:
+    """La foto y sus respaldos: si se retocó (p. ej. sin marca de agua), Drive aún tiene la original."""
+    return [r for r in (ruta, *ruta.parent.glob(f"{ruta.name}.bak.*")) if r.is_file()]
+
+
 def _indice_fotos() -> dict[str, dict]:
     """Reconoce imágenes importadas antes de usar claves basadas en contenido."""
     salida = {}
@@ -216,11 +221,16 @@ def _indice_fotos() -> dict[str, dict]:
         if len(fotos) != 1 or not str(d.get("origen") or "").startswith("drive:"):
             continue
         try:
-            huellas = _huellas_foto(almacen.carpeta(d["id"]) / fotos[0])
+            versiones = _versiones(almacen.carpeta(d["id"]) / fotos[0])
         except (KeyError, OSError, ValueError):
             continue
-        for huella in huellas:
-            salida.setdefault(huella[:24], d)
+        for version in versiones:
+            try:
+                huellas = _huellas_foto(version)
+            except (OSError, ValueError):
+                continue
+            for huella in huellas:
+                salida.setdefault(huella[:24], d)
     return salida
 
 
@@ -318,8 +328,8 @@ def _fotos_faltantes(d: dict, fotos_drive: list[Path]) -> list[bytes]:
         carpeta = almacen.carpeta(d["id"])
         for nombre in d.get("fotos") or []:
             ruta = carpeta / nombre
-            if ruta.is_file():
-                locales.add(hashlib.sha256(ruta.read_bytes()).hexdigest())
+            for version in _versiones(ruta):
+                locales.add(hashlib.sha256(version.read_bytes()).hexdigest())
     except (KeyError, OSError):
         pass
     salida = []

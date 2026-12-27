@@ -26,10 +26,8 @@
     // la 1.ª fila nunca se desborda: si no alcanza, el nombre se corta con «…»
     ".top .marca{min-width:0;flex:1 1 0}.top .marca>div{min-width:0}.top .marca b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
     ".top .estado-pub{flex:none;white-space:nowrap}",
-    "@media (max-width:680px){.aviso-pc{width:calc(100% - 32px)}.salir-panel{order:4;flex:none;padding-left:8px;border-left:1px solid var(--border)}",
-    // salir: 44 + 8 + 1 = 53 px; más el gap (12 px, o 6 px en ≤420) y unos px de holgura para que no baje de fila
-    ".salir-panel .salir-txt{display:none}.salir-panel .btn{width:44px;padding:0}.top:has(.salir-panel) .nav{width:calc(100% - 70px)}}",
-    "@media (max-width:420px){.top:has(.salir-panel) .nav{width:calc(100% - 64px)}}",
+    "@media (max-width:680px){.aviso-pc{width:calc(100% - 32px)}.salir-panel{flex:none}",
+    ".salir-panel .salir-txt{display:none}.salir-panel .btn{width:44px;padding:0}}",
   ].join("");
   document.head.append(css);
 
