@@ -358,7 +358,7 @@ def _categoria(d: dict, cfg: dict) -> str:
 CIERRES = [
     "{listo} para entrega inmediata.",
     "Ideal para el día a día.",
-    "Producción propia, con buen acabado.",
+    "Marca reconocida, con estilo único.",
 ]
 
 
@@ -460,47 +460,6 @@ def generar(descripcion: str, cfg: dict | None = None, semilla: str | None = Non
         "datos": d,
         "faltan": faltan,
     }
-
-
-MESES = ("ene", "feb", "mar", "abr", "may", "jun",
-         "jul", "ago", "sep", "oct", "nov", "dic")
-
-
-def _fmt_fecha_carga(iso: str | None) -> str:
-    """Formatea una fecha ISO ('2026-12-18T18:00:00') para la descripción: '18 dic 2026' (mes en español)."""
-    if not iso:
-        return ""
-    try:
-        from datetime import datetime
-        dt = datetime.fromisoformat(str(iso).replace("Z", ""))
-        return f"{dt.day:02d} {MESES[dt.month - 1]} {dt.year}"
-    except (ValueError, TypeError, IndexError):
-        return str(iso)[:10]
-
-
-def con_fecha_carga(ficha: dict, fecha_carga: str | None = None) -> dict:
-    """Añade la línea «📅 Fecha de carga: …» a la descripción de la ficha (la que se publica).
-
-    Usa `fecha_carga` o `ficha["creado"]` si existen; si no, la hora actual. Si la línea ya está
-    en la descripción, no la duplica. Devuelve la misma ficha.
-    """
-    if not fecha_carga and ficha.get("creado"):
-        fecha_carga = ficha["creado"]
-    if not fecha_carga:
-        try:
-            from datetime import datetime
-            fecha_carga = datetime.now().isoformat(timespec="seconds")
-        except Exception:  # noqa: BLE001
-            return ficha
-    fecha = _fmt_fecha_carga(fecha_carga)
-    if not fecha:
-        return ficha
-    linea = f"📅 Fecha de carga: {fecha}"
-    desc = str(ficha.get("descripcion") or "")
-    if linea in desc:
-        return ficha
-    ficha["descripcion"] = (desc.rstrip() + "\n\n" + linea).strip()[:DESCRIPCION_MAX]
-    return ficha
 
 
 def validar(ficha: dict) -> list[str]:
