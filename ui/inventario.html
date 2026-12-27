@@ -3,20 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Inventario · ModaStore</title>
+<title>Inventario · ModaTexStore</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="/ui/tema.js?v=20261223modastore4"></script>
-<link rel="stylesheet" href="/ui/estilo.css?v=20261223modastore4">
+<script src="/ui/tema.js?v=20261227modatexstore22"></script>
+<link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/ui/icon-180.png">
+<link rel="stylesheet" href="/ui/estilo.css?v=20261227modatexstore22">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
 <a class="sr saltar" href="#contenido">Ir al inventario</a>
 <header class="top">
   <div class="marca">
-    <span class="logo" aria-hidden="true"><i class="ph-bold ph-storefront"></i></span>
-    <div><b>ModaStore</b><small>Lee tus fotos de Drive, tú apruebas y se publica</small></div>
+    <img class="logo" src="/ui/logo.svg" alt="" width="46" height="46">
+    <div><b>ModaTex<wbr>Store</b><small>Lee tus fotos de Drive, tú apruebas y se publica</small></div>
   </div>
   <nav class="nav" aria-label="Secciones">
     <a href="/"><i class="ph ph-plus-circle" aria-hidden="true"></i><span>Cargar prenda</span></a>
@@ -74,6 +76,7 @@
     <ul class="lista inv" id="lista"><li><span class="hint">Cargando…</span></li></ul>
   </section>
 </main>
+<footer class="licares"><span>Hecho por</span><img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></footer>
 
 <dialog id="dlg-vendida" aria-labelledby="dv-t">
   <form method="dialog">
@@ -87,7 +90,7 @@
 </dialog>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/inventario.js?v=20261223modastore4"></script>
-<script src="/ui/nav.js?v=20261223modastore4"></script>
+<script src="/ui/inventario.js?v=20261227modatexstore22"></script>
+<script src="/ui/nav.js?v=20261227modatexstore22"></script>
 </body>
 </html>

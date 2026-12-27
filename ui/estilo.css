@@ -92,7 +92,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; padding: 12px 24px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
 .marca { display: flex; align-items: center; gap: 10px; margin-right: auto; }
-.marca .logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font-size: 19px; }
+.marca .logo { width: 46px; height: 46px; flex: none; }
 .marca b { font-family: var(--font-display); font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
 .marca small { display: block; font-size: 12px; color: var(--text-3); }
 
@@ -443,7 +443,7 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 .lista.inv li.aprobar:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .lista.inv li.aprobar { scroll-margin-top: 80px; }
 @media (max-width: 680px) { .foto-grande { max-height: none; } .lista.inv li.aprobar { scroll-margin-top: 130px; } }
-@media (max-width: 420px) { .top { gap: 6px; } .marca b { font-size: 16px; } .marca .logo { width: 30px; height: 30px; font-size: 17px; } .top .estado-pub { padding: 5px 9px; font-size: 12px; } }
+@media (max-width: 420px) { .top { gap: 6px; } .marca b { font-size: 16px; line-height: 1.15; white-space: normal; } .marca .logo { width: 40px; height: 40px; } .top .estado-pub { padding: 5px 9px; font-size: 12px; } }
 
 /* Referencias de precio de Marketplace (¿Por qué ese precio?) */
 .sug details[open] > :not(summary) { max-width: 68ch; margin-left: 6px; padding-left: 12px; border-left: 2px solid var(--border); }
@@ -630,7 +630,8 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 
 .vd-pagina .btn, .vd-pagina .input, .vd-pagina .select, .vd-editor .btn { min-height: 44px; }
 .vd-cabecera { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 6px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); background: var(--bg); border-bottom: 1px solid var(--border); }
-.vd-cabecera > div:first-child { margin-right: auto; }
+.vd-logo { width: 46px; height: 46px; flex: none; margin-right: 4px; }
+.vd-logo + div { margin-right: auto; }
 .vd-cabecera h1 { font-size: 23px; }
 .vd-cabecera small { display: block; font-size: 12px; font-weight: 600; color: var(--accent); }
 .vd-cabecera p { color: var(--text-2); font-size: 13px; }
@@ -721,3 +722,8 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 }
 @media (max-width: 440px) { header.top:has(.vd-nav) .nav a { font-size: 12px; } }
 
+/* Firma del autor */
+.licares { position: sticky; top: 100vh; display: flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-height: 85px; padding: 20px 16px; border-top: 1px solid var(--border); background: #0E1430; color: #fff; font-size: 14px; }
+.licares img { display: block; width: auto; height: 44px; }
+.vd-pagina:has(#vd-ficha:not([hidden])) .licares { padding-bottom: calc(85px + env(safe-area-inset-bottom)); } /* libra la barra fija de acciones */
+@media (max-width: 760px) { body:has(.chat.viendo) .licares { display: none; } } /* el chat abierto ocupa la pantalla justa */
