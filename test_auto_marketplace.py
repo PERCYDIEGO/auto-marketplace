@@ -1847,6 +1847,11 @@ class MensajesTests(unittest.TestCase):
             self.assertEqual((x["clave"], x["texto"], x["catalogo"]), (nueva, "Escríbenos", True))
             self.m.marcar(x["id"], "enviado")
             self.assertEqual(self.m.encolar_autos(claves, cfg), 0)  # nunca dos veces al mismo chat
+            self.assertNotIn("{", x["texto"])
+            poner = self.m.personalizar
+            self.assertEqual(poner("¡Hola, {nombre}! {prenda}", "Ana Paz", "Vestido Zara · talla M · 039"), "¡Hola, Ana! Vestido Zara")
+            self.assertEqual(poner("¡Hola, {nombre}! {prenda}", "Usuario de Facebook", "Blusa"), "¡Hola! Blusa")
+            self.assertEqual(poner("¡Hola, {nombre}!", "", "Blusa"), "¡Hola!")
 
     def test_guardar_respuesta_automatica(self):
         cfg = {}

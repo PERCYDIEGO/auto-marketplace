@@ -285,7 +285,9 @@ $("revisar").onclick = async () => {
 const dlgAuto = $("dlg-auto"), textoAuto = $("auto-texto");
 const autoCambio = () => textoAuto.value !== st.auto.texto || $("auto-catalogo").checked !== st.auto.catalogo;
 function vistaAuto() {
-  $("auto-vista").textContent = textoAuto.value.trim() || "Escribe el mensaje.";
+  const c = conv(st.sel) || st.convs[0], nombre = c?.comprador.split(" ")[0] || "Ana", prenda = (c?.titulo || "Vestido Zara").split(" · ")[0];
+  $("auto-ejemplo").textContent = `(ejemplo: ${nombre})`;
+  $("auto-vista").textContent = textoAuto.value.trim().replaceAll("{nombre}", nombre).replaceAll("{prenda}", prenda) || "Escribe el mensaje.";
   $("auto-pdf").hidden = !$("auto-catalogo").checked;
   $("auto-cuenta").textContent = `${textoAuto.value.length}/${textoAuto.maxLength}`;
 }

@@ -7,10 +7,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="/ui/tema.js?v=20261228modatexstore29"></script>
+<script src="/ui/tema.js?v=20261228modatexstore30"></script>
 <link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/ui/icon-180.png">
-<link rel="stylesheet" href="/ui/estilo.css?v=20261228modatexstore29">
+<link rel="stylesheet" href="/ui/estilo.css?v=20261228modatexstore30">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
@@ -69,10 +69,11 @@
       <div class="auto-cols">
         <div class="auto-campos">
           <div class="label"><label for="auto-texto">Mensaje</label><small id="auto-cuenta"></small></div>
-          <textarea class="textarea" id="auto-texto" maxlength="1000" aria-describedby="auto-cuenta" autofocus></textarea>
+          <textarea class="textarea" id="auto-texto" maxlength="1000" aria-describedby="auto-cuenta auto-ayuda" autofocus></textarea>
+          <p class="hint" id="auto-ayuda"><b>{nombre}</b> y <b>{prenda}</b> se cambian solos por los de cada comprador.</p>
           <label class="auto-op"><input type="checkbox" id="auto-catalogo"><span>Adjuntar el catálogo en PDF<small>Siempre el de hoy: solo prendas disponibles, con su precio.</small></span></label>
         </div>
-        <div class="auto-previa"><b>Así se enviará</b>
+        <div class="auto-previa"><b>Así se enviará <span id="auto-ejemplo"></span></b>
           <div class="burb yo"><p id="auto-vista"></p></div>
           <div class="burb yo auto-pdf" id="auto-pdf"><i class="ph-fill ph-file-pdf" aria-hidden="true"></i><span>catalogo-modatexstore.pdf<small>Catálogo de hoy</small></span></div>
         </div>
@@ -86,7 +87,7 @@
 </dialog>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/mensajes.js?v=20261228modatexstore29"></script>
-<script src="/ui/nav.js?v=20261228modatexstore29"></script>
+<script src="/ui/mensajes.js?v=20261228modatexstore30"></script>
+<script src="/ui/nav.js?v=20261228modatexstore30"></script>
 </body>
 </html>

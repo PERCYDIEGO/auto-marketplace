@@ -36,11 +36,15 @@ ESTADO = CARPETA / "estado.json"
 CADA_MINUTOS = 10          # revisión automática mientras la página Mensajes está abierta
 VENCE_HORAS = 12           # una respuesta que no se pudo enviar en 12 h ya no se envía (quedó vieja)
 MAX_TEXTO = 1000
-TEXTO_AUTO = ("¡Hola! Gracias por escribir a ModaTexStore.\n"
-              "Atendemos solo por WhatsApp: 924426606. Escríbenos ahí y te confirmamos disponibilidad, talla y envío.\n"
-              "Te dejamos nuestro catálogo actualizado en PDF.\n"
-              "También te esperamos en nuestro live de TikTok, todos los días desde las 6 pm: "
-              "https://www.tiktok.com/@modatex_store")
+# {nombre} y {prenda} se cambian al enviar. Emojis de un solo código: se escriben tecla por tecla en Facebook.
+TEXTO_AUTO = ("¡Hola, {nombre}! 👋 Qué gusto que nos escribas 😊\n"
+              "¡Qué buen ojo! 😍 Preguntaste por: {prenda}\n\n"
+              "📲 Escríbenos al WhatsApp 924426606 y ahí mismo te confirmamos disponibilidad, talla y envío. "
+              "Atendemos solo por ese medio.\n\n"
+              "👗 Te dejamos nuestro catálogo actualizado en PDF para que elijas tus favoritas.\n\n"
+              "🎥 ¡Y acompáñanos en nuestro live de TikTok! Todos los días desde las 6 pm:\n"
+              "https://www.tiktok.com/@modatex_store\n\n"
+              "¡Te esperamos! 💖 ModaTexStore")
 if not almacen.nube.activa():  # en la nube los .json van a Supabase (en Vercel el disco es de solo lectura)
     CARPETA.mkdir(exist_ok=True)
 
@@ -410,6 +414,14 @@ def guardar_auto(activa: bool, texto: str, catalogo: bool) -> dict:
     return auto_de(cfg)
 
 
+def personalizar(texto: str, comprador: str, titulo: str) -> str:
+    """Pone el primer nombre del comprador y la prenda (sin talla ni código). Sin nombre queda «¡Hola!»."""
+    nombre = (comprador or "").split(" ")[0]
+    if not nombre or _sin_tildes(comprador.lower()).startswith(("usuario", "comprador", "facebook")):
+        nombre, texto = "", texto.replace(", {nombre}", "").replace(" {nombre}", "")
+    return texto.replace("{nombre}", nombre).replace("{prenda}", titulo.split(" · ")[0].strip())[:MAX_TEXTO]
+
+
 def encolar_autos(claves: set[str], cfg: dict) -> int:
     """Encola el mensaje automático en los chats de esas claves que lo necesitan: de una prenda nuestra, con un mensaje
     del comprador posterior a la activación, sin respuesta, y UNA sola vez por conversación."""
@@ -433,7 +445,7 @@ def encolar_autos(claves: set[str], cfg: dict) -> int:
             todas = conversaciones()
             todas[k]["auto_en"] = _ahora()
             _guardar(CONVERSACIONES, todas)
-        encolar(k, a["texto"], auto=True, catalogo=a["catalogo"])
+        encolar(k, personalizar(a["texto"], c.get("comprador") or "", c["titulo"]), auto=True, catalogo=a["catalogo"])
         n += 1
     return n
 
