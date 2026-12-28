@@ -505,6 +505,18 @@ class BotMarketplace:
                 raise ErrorSesion("Facebook pidió verificar la cuenta al editar.")
         raise ErrorMarketplace("Pulsé Actualizar pero la página no confirmó. Revisa el precio en Marketplace.")
 
+    def anuncio_caido(self, url_item: str) -> bool:
+        """True solo si Facebook dice que ese anuncio ya no existe (vencido o borrado); ante la duda, False."""
+        m = re.search(r"item/(\d+)|listing_id=(\d+)", url_item or "")
+        if not m:
+            return False
+        try:
+            self.page.goto(f"{FB}marketplace/item/{m.group(1) or m.group(2)}/", wait_until="domcontentloaded")
+            _pausa(4, 6)
+            return "unavailable_product=1" in (self.page.url or "")
+        except PlaywrightError:
+            return False
+
     def _capturar_anuncio(self, item_id: str, carpeta: Path | None) -> str:
         """Guarda el recorte visible de un anuncio y devuelve una URL local segura."""
         if carpeta is None:

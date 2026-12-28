@@ -651,7 +651,24 @@ class ApiTests(unittest.TestCase):
         bot.cambiar_precio.assert_not_called()
         self.assertEqual(d["estado"], "error")
         bot.cambiar_precio.side_effect = pm.ErrorMarketplace("no abre")
+        bot.anuncio_caido.return_value = False
         self.assertEqual(correr(cuenta_fb="qa-1")["estado"], "error")
+        bot.anuncio_caido.return_value = True  # venció en Facebook: vuelve a la cola como anuncio nuevo
+        d = correr(cuenta_fb="qa-1")
+        self.assertEqual((d["estado"], d["url"], d["url_anterior"]), ("en_cola", "", url))
+
+    def test_anuncio_caido_solo_con_la_senal_de_facebook(self):
+        import marketplace_bot as mb
+        bot = mb.BotMarketplace.__new__(mb.BotMarketplace)
+        enlace = "https://www.facebook.com/marketplace/item/123"
+        with mock.patch.object(mb, "_pausa"):
+            for destino, caido in (("https://www.facebook.com/marketplace/lima/?unavailable_product=1", True),
+                                   (enlace + "/", False), ("https://www.facebook.com/login/", False)):
+                bot.page = mock.Mock(url=destino)
+                self.assertEqual(bot.anuncio_caido(enlace), caido)
+            bot.page.goto.side_effect = mb.PlaywrightError("sin red")
+            self.assertFalse(bot.anuncio_caido(enlace))
+            self.assertFalse(bot.anuncio_caido(""))
 
     def test_aprobaciones_simultaneas_y_validacion_final(self):
         from concurrent.futures import ThreadPoolExecutor

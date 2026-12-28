@@ -260,6 +260,11 @@ def ajustar(bot: BotMarketplace, quitar: list[dict], precios: list[dict]) -> Non
             raise
         except (ErrorMarketplace, OSError, RuntimeError) as exc:
             bot.captura(almacen.carpeta(p["id"]) / "error.png")
+            if relanzada and bot.anuncio_caido(p.get("url", "")):
+                almacen.poner_estado(p["id"], "en_cola", "Su anuncio anterior ya no está en Facebook: se subirá como nuevo.",
+                                     url="", url_anterior=p["url"])
+                log("   Su anuncio ya no existe en Facebook: queda en cola para subirse como nuevo.")
+                continue
             fallo(p, f"no se pudo cambiar el precio: {exc}" if not relanzada
                   else f"Ya tiene un anuncio y no se pudo editar: {exc}")
             log(f"   ✗ {exc} Se reintenta en la próxima corrida.")
