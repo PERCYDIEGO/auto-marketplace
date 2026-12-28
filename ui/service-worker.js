@@ -1,6 +1,6 @@
-const CACHE = "auto-marketplace-shell-v28";
-const VERSION = "20261228modatexstore30";
-const SHELL = ["/", "/vender", `/ui/vender.js?v=${VERSION}`, `/ui/estilo.css?v=${VERSION}`, `/ui/app.js?v=${VERSION}`, `/ui/tema.js?v=${VERSION}`, "/ui/licares.svg", "/ui/logo.svg", "/manifest.json"];
+const CACHE = "auto-marketplace-shell-v29";
+const VERSION = "20261228modatexstore31";
+const SHELL = ["/", "/vender", `/ui/vender.js?v=${VERSION}`, `/ui/estilo.css?v=${VERSION}`, `/ui/app.js?v=${VERSION}`, `/ui/tema.js?v=${VERSION}`, `/ui/instalar.js?v=${VERSION}`, "/ui/icon-192.png", "/ui/licares.svg", "/ui/logo.svg", "/manifest.json"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => Promise.all(SHELL.map(async ruta => {
     const r = await fetch(ruta, { cache: "reload" });

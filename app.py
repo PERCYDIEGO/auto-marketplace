@@ -71,7 +71,8 @@ CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(","
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
 LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg",
-          "/ui/logo.svg", "/ui/icon-180.png", "/ui/licares.svg", "/manifest.json", "/service-worker.js")
+          "/ui/logo.svg", "/ui/icon-180.png", "/ui/icon-192.png", "/ui/icon-512.png",
+          "/ui/instalar.js", "/ui/licares.svg", "/manifest.json", "/service-worker.js")
 RUTAS_VENDEDORA = {
     "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
             "/manifest.json", "/service-worker.js", "/salir"},
