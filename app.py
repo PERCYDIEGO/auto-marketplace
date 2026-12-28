@@ -147,8 +147,12 @@ def entrar():
         try:
             # Siempre se consulta a Supabase: así el tiempo de respuesta no delata qué correos están permitidos.
             ok = bool(clave) and nube.entrar(correo, clave) == correo and _inicio_sesion(correo) != "/entrar"
-        except nube.ErrorNube:
-            ok, error, codigo = False, "No se pudo conectar. Intenta de nuevo en un momento.", 503
+        except nube.ErrorNube as exc:
+            ok, codigo = False, 503
+            if getattr(exc, "estado", None) in (402, 429):
+                error = "El servicio de datos está limitado por cuota. Intenta más tarde o avisa a Percy."
+            else:
+                error = "No se pudo conectar. Intenta de nuevo en un momento."
         if ok:
             session.clear()
             session.permanent = True

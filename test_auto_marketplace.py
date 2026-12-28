@@ -2163,6 +2163,31 @@ class CuentaFacebookTests(unittest.TestCase):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+class LecturasNubeTests(unittest.TestCase):
+    def test_listar_solo_baja_lo_que_cambio(self):
+        nube = almacen.nube
+        base = {"prendas/a/prenda.json": ("t1", {"n": 1}), "prendas/b/prenda.json": ("t1", {"n": 1})}
+        bajadas = []
+
+        def filas(params):
+            con_datos = "datos" in params["select"]
+            claves = [c for c in base if params["clave"].startswith("like.") or f'"{c}"' in params["clave"]]
+            if con_datos:
+                bajadas.append(claves)
+            return [{"clave": c, "actualizado": base[c][0], **({"datos": dict(base[c][1])} if con_datos else {})}
+                    for c in claves]
+
+        with mock.patch.object(nube, "_filas", side_effect=filas), mock.patch.dict(nube._VISTOS, clear=True):
+            nube.doc_listar("prendas/")[0][1]["n"] = 99  # modificar lo devuelto no ensucia la caché
+            self.assertEqual([d["n"] for _, d in nube.doc_listar("prendas/")], [1, 1])
+            self.assertEqual(len(bajadas), 1)  # sin cambios no vuelve a bajar datos
+            base["prendas/b/prenda.json"] = ("t2", {"n": 2})
+            self.assertEqual(dict(nube.doc_listar("prendas/"))["prendas/b/prenda.json"], {"n": 2})
+            self.assertEqual(bajadas[1], ["prendas/b/prenda.json"])
+            del base["prendas/a/prenda.json"]
+            self.assertEqual(len(nube.doc_listar("prendas/")), 1)  # lo borrado desaparece
+
+
 class DescuentoTests(unittest.TestCase):
     def test_descuento_por_prenda(self):
         import precios
