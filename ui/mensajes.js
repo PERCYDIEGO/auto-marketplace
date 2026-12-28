@@ -183,10 +183,17 @@ function pintarEstado() {
   $("msj-error-txt").textContent = corte ? "Ves lo último que se cargó. Se vuelve a intentar solo." : e.error || "";
   $("msj-error").hidden = !corte && !e.error;
   if ($("ayuda-txt")) $("ayuda-txt").textContent = ayuda();
+  const a = st.auto;
+  if (!a) return;
+  $("auto-barra").hidden = false; $("auto-activa").checked = a.activa;
+  $("auto-estado").innerHTML = !a.activa ? "<b>Apagada</b> · nadie recibe respuesta automática"
+    : e.error ? "<b>En pausa</b> · no se pudieron revisar los mensajes"
+    : window.PC_APAGADA ? "<b>En pausa</b> · sale cuando se prenda la PC" : `<b>Encendida</b>${a.catalogo ? " · con catálogo PDF" : ""}`;
 }
 async function cargar(nueva = false) {
   try {
     const j = await api("/api/mensajes");
+    if (!st.guardandoAuto) st.auto = j.auto;
     st.publicador = j.publicador; st.estado = j.estado || {}; st.cada = j.cada_minutos || 10; st.error = "";
     // «Revisar ahora» se reactiva cuando termina la revisión (o al minuto si nunca arrancó).
     if (st.publicador?.modo === "mensajes") st.vioRevision = true;
@@ -273,6 +280,46 @@ $("revisar").onclick = async () => {
   catch (err) { st.revisando = 0; toast(err.message, "warning"); }
   pintarEstado(); setTimeout(cargar, 1500);
 };
+
+/* ---------- respuesta automática ---------- */
+const dlgAuto = $("dlg-auto"), textoAuto = $("auto-texto");
+const autoCambio = () => textoAuto.value !== st.auto.texto || $("auto-catalogo").checked !== st.auto.catalogo;
+function vistaAuto() {
+  $("auto-vista").textContent = textoAuto.value.trim() || "Escribe el mensaje.";
+  $("auto-pdf").hidden = !$("auto-catalogo").checked;
+  $("auto-cuenta").textContent = `${textoAuto.value.length}/${textoAuto.maxLength}`;
+}
+async function guardarAuto(cambios) {
+  st.guardandoAuto = true;  // que la actualización de cada 8 s no pise lo que se está guardando
+  try { st.auto = (await api("/api/mensajes/auto", { ...st.auto, ...cambios })).auto; }
+  finally { st.guardandoAuto = false; pintarEstado(); }
+}
+$("auto-activa").onchange = async e => {
+  const c = e.target, activa = c.checked; c.disabled = true;
+  try {
+    await guardarAuto({ activa });
+    toast(activa ? "Encendida. Responde a los mensajes que lleguen desde ahora." : "Apagada. Si había alguna por salir, se canceló.");
+  } catch (err) { toast(err.message, "warning"); }
+  c.disabled = false; c.focus();
+};
+$("auto-editar").onclick = () => {
+  textoAuto.value = st.auto.texto; $("auto-catalogo").checked = st.auto.catalogo;
+  vistaAuto(); dlgAuto.showModal();
+};
+const cerrarAuto = () => { if (!autoCambio() || confirm("Tienes cambios sin guardar. ¿Descartarlos?")) dlgAuto.close(); };
+dlgAuto.addEventListener("cancel", e => { e.preventDefault(); cerrarAuto(); });
+dlgAuto.addEventListener("click", e => { if (e.target.closest("[data-cerrar]")) cerrarAuto(); });
+$("auto-form").addEventListener("input", vistaAuto);
+$("auto-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!textoAuto.value.trim()) { toast("Escribe el mensaje automático.", "warning"); textoAuto.focus(); return; }
+  const b = $("auto-guardar"); b.disabled = true;
+  try {
+    await guardarAuto({ texto: textoAuto.value, catalogo: $("auto-catalogo").checked });
+    dlgAuto.close(); toast(st.auto.activa ? "Mensaje guardado." : "Mensaje guardado. La respuesta automática sigue apagada.");
+  } catch (err) { toast(err.message, "warning"); }
+  b.disabled = false;
+});
 
 addEventListener("online", () => cargar());
 try {

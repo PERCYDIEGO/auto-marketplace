@@ -417,7 +417,6 @@ def encolar_autos(claves: set[str], cfg: dict) -> int:
     if not a["activa"]:
         return 0
     ocupadas = {x["clave"] for x in salida() if x["estado"] in ("pendiente", "enviando", "sin_confirmar")}
-    whatsapp = re.sub(r"\D", "", (cfg.get("vendedor") or {}).get("whatsapp") or "")
     prendas, n = None, 0
     for k, c in conversaciones().items():
         if k not in claves or k in ocupadas or c.get("auto_en") or not por_responder(c):
@@ -425,8 +424,8 @@ def encolar_autos(claves: set[str], cfg: dict) -> int:
         # Sin fecha no se sabe si es nuevo: no se arriesga a escribirle a un chat viejo.
         if not a["desde"] or (c["mensajes"][-1].get("fecha") or "")[:16] < a["desde"][:16]:
             continue
-        if whatsapp and any(m["yo"] and whatsapp in re.sub(r"\D", "", m["texto"]) for m in c["mensajes"]):
-            continue  # ya le diste el número a mano
+        if any(m["yo"] for m in c["mensajes"]):
+            continue  # ya lo estás atendiendo tú
         prendas = almacen.todas() if prendas is None else prendas
         if prenda_de(c["titulo"], prendas) is None:
             continue
