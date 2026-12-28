@@ -13,7 +13,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")  # los importadores imprimen • y ✗
 import os
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -1650,6 +1650,27 @@ class MensajesTests(unittest.TestCase):
                                     self.etiqueta("Ana", "Ana está esperando tu respuesta."),
                                     self.etiqueta("Ana", "¿Talla?")])
         self.assertEqual([x["texto"] for x in ms], ["¿Talla?"])
+
+    def test_fecha_de_cada_chat(self):
+        leido = datetime(2026, 12, 27, 20, 9)  # domingo
+        for texto, esperado in (("29 de noviembre de 2026, 12:05\u202fam", "2026-11-29T00:05:00"),
+                                ("3 de dic de 2026, 3:12 p. m.", "2026-12-03T15:12:00"),
+                                ("8:04\u202fpm", "2026-12-27T20:04:00"), ("11:16 pm", "2026-12-26T23:16:00"),
+                                ("jueves 22:09", "2026-12-24T22:09:00"), ("domingo 9:00", "2026-12-20T09:00:00"),
+                                ("Sí", ""), ("", ""), ("31 de febrero de 2026, 1:00 pm", "")):
+            self.assertEqual(self.m.fecha_de(texto, leido), esperado, texto)
+        self.assertEqual(self.m.fecha_de("8:04 pm"), "")  # sin saber cuándo se leyó no se inventa el día
+
+    def test_fila_con_linea_extra_no_pone_texto_como_hora(self):
+        base = "Ana\n · Vestido Zara\nHola\nEnviaste una foto."
+        self.assertEqual(self.m.leer_fila(base + "\n1:44 pm")["hora"], "1:44 pm")
+        self.assertEqual(self.m.leer_fila(base)["hora"], "")
+
+    def test_releer_un_chat_corrige_la_fecha_sin_duplicar(self):
+        k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido Zara", "vista": "Hola", "hora": "Jue"})
+        self.m.guardar_mensajes(k, [{"de": "Ana", "yo": False, "texto": "Hola", "cuando": "jueves 22:09"}])
+        self.m.guardar_mensajes(k, [{"de": "Ana", "yo": False, "texto": "Hola", "cuando": "17 de diciembre de 2026, 10:09 pm"}])
+        self.assertEqual([x["fecha"] for x in self.m.conversaciones()[k]["mensajes"]], ["2026-12-17T22:09:00"])
 
     def test_guardar_suma_lo_nuevo_sin_duplicar(self):
         k, cambio = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido Zara", "vista": "Hola", "hora": "Jue"})
