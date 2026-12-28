@@ -60,7 +60,7 @@ def _perfil_registrado(cid: str, reg: dict) -> Path | None:
     return None
 
 
-def cuentas(timeout: float = 5.0) -> list[dict]:
+def cuentas(timeout: float = 20.0) -> list[dict]:  # con la PC cargada el monitor tarda 8-18 s
     """Lista cuentas Facebook que expone el monitor y su estado de sesión."""
     try:
         req = Request(f"{BASE}/api/mapa", headers={"User-Agent": "auto-marketplace"})
