@@ -107,6 +107,24 @@ class ApiTests(unittest.TestCase):
         self.app = modulo
         self.c = modulo.app.test_client()
 
+    def test_la_cola_explica_por_que_no_sale(self):
+        from datetime import datetime
+        url = "https://www.facebook.com/marketplace/item/123"
+        casos = ((datetime(2026, 12, 27, 20), 8, "", "máximo por día"), (datetime(2026, 12, 27, 22), 0, "", "Se publica de"),
+                 (datetime(2026, 12, 27, 20), 0, "", ""), (datetime(2026, 12, 27, 20), 8, url, ""))
+        for hora, subidas, enlace, motivo in casos:
+            with self.subTest(hora=hora.hour, subidas=subidas, enlace=enlace), \
+                    mock.patch.object(almacen, "todas", return_value=[{"estado": "en_cola", "url": enlace}]), \
+                    mock.patch.object(almacen, "config", return_value={}), \
+                    mock.patch.object(almacen, "ya", return_value=hora), \
+                    mock.patch.object(almacen, "publicadas_hoy", return_value=subidas), \
+                    mock.patch.object(self.app, "corriendo", return_value=None), \
+                    mock.patch.object(self.app, "_lanzar") as lanzar:
+                r = self.c.post("/api/aplicar", json={})
+                self.assertEqual(r.status_code, 409 if motivo else 200)
+                self.assertIn(motivo, r.get_data(as_text=True) if not motivo else r.get_json()["error"])
+                self.assertEqual(lanzar.called, not motivo)
+
     def tearDown(self):
         for p in self.parches:
             p.stop()
