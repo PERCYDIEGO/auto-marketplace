@@ -659,7 +659,7 @@ def main() -> int:
     estado(modo="revisar" if a.revisar else "publicar", total=total, hechas=0)
     ubicacion = cfg.get("ubicacion_marketplace") or ""
     try:
-        with BotMarketplace() as bot:
+        with BotMarketplace(headless=not a.revisar) as bot:  # solo «Revisar» necesita la ventana
             sesion = getattr(bot, "sesion", None)
             datos_cuenta = {"cuenta_fb": sesion["cuenta"]} if isinstance(sesion, dict) and "cuenta" in sesion else {}
             bot.abrir()

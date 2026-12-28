@@ -122,7 +122,7 @@ function resumen() {
   if (enCola) partes.push(`${enCola} aprobada${enCola > 1 ? "s" : ""} por publicar`);
   $("pend-t").textContent = partes.length ? partes.join(" · ") : "Marketplace al día";
   const trabajando = !!st.publicador;
-  $("pend-p").textContent = trabajando ? "Lo está haciendo ahora. No cierres la ventana de Chrome que se abrió."
+  $("pend-p").textContent = trabajando ? "Lo está haciendo ahora, sin abrir ventanas. No apagues la computadora."
     : st.freno || "Pulsa el botón para enviarlo a Marketplace. La computadora debe estar prendida.";
   $("aplicar").disabled = trabajando || !!st.freno;
 
@@ -1028,7 +1028,7 @@ $("debates-precio").onclick = e => pedirRevision(e.currentTarget, null, true);
 
 $("aplicar").onclick = async () => {
   const b = $("aplicar"); ocupado(b, true);
-  try { await api("/api/aplicar", {}); toast(REMOTO ? "Listo, tu PC aplicará los cambios cuando esté prendida." : "Empezó. Se abre Chrome: no lo cierres hasta que termine."); }
+  try { await api("/api/aplicar", {}); toast(REMOTO ? "Listo, tu PC aplicará los cambios cuando esté prendida." : "Empezó, sin abrir ventanas. No apagues la computadora hasta que termine."); }
   catch (e) { toast(e.message, "warning"); }
   finally { ocupado(b, false); setTimeout(() => cargar(true), 1500); }
 };

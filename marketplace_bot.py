@@ -169,6 +169,15 @@ class BotMarketplace:
         if self.sesion_activa():
             print(" Facebook: sesión iniciada.")
             return
+        if self.headless:  # nadie ve la ventana: solo se espera a que cargue, no a que inicien sesión
+            fin = time.time() + 60
+            while not self.bloqueo() and time.time() < fin:
+                time.sleep(3)
+                if self.sesion_activa():
+                    print(" Facebook: sesión iniciada.")
+                    return
+            raise ErrorSesion("Facebook pide iniciar sesión o verificar la cuenta, o no terminó de cargar. "
+                              "Las prendas siguen en cola: revisa la cuenta en el Monitor.")
         print("\n" + "=" * 66)
         print("  INICIA SESIÓN EN FACEBOOK en la ventana que se abrió.")
         print("  Queda guardada en esta PC: no se vuelve a pedir.")

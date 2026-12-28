@@ -1200,6 +1200,21 @@ class CuentaFacebookSeleccionTests(unittest.TestCase):
         reparto.soltar_perfil.assert_called_once_with("p", "")
         reparto.retirar_pedido.assert_called_once_with("p", "")
 
+    def test_oculto_no_espera_inicio_de_sesion(self):
+        import marketplace_bot as mb
+        for activa, bloqueo, entra in (([False, True], "", True), ([False] * 9, "login", False)):
+            bot = mb.BotMarketplace(headless=True)
+            bot.page = mock.Mock()
+            with mock.patch.object(bot, "sesion_activa", side_effect=activa), \
+                    mock.patch.object(bot, "bloqueo", return_value=bloqueo), \
+                    mock.patch.object(mb, "_pausa"), mock.patch.object(mb.time, "sleep") as dormir:
+                if entra:  # la PC lenta: carga en la segunda mirada
+                    bot.abrir()
+                else:
+                    with self.assertRaises(mb.ErrorSesion):
+                        bot.abrir()
+                    dormir.assert_not_called()
+
 
 class SesionPreciosTests(unittest.TestCase):
     """Buscar precios usa la sesión del Monitor, por turnos y sin cambiar de cuenta."""

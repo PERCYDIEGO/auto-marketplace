@@ -1074,7 +1074,8 @@ def api_publicar():
             return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if not prenda or not almacen.puede_publicar(prenda):
             return _error("La revisión en Facebook requiere un precio con fuentes y la aprobación del admin.", 409)
-    if not _lanzar(args, consola=True):
+    # Publicar en Facebook va sin ventanas; iniciar sesión, revisar y Mercado Libre sí muestran la suya.
+    if not _lanzar(args, consola=marketplace != "facebook" or modo in ("login", "revisar")):
         return _error("No se pudo solicitar la operación a la PC.", 503)
     return jsonify({"ok": True, "en_pc": nube.remoto()})
 

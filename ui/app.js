@@ -406,7 +406,7 @@ if (listaAntigua) listaAntigua.onclick = async e => {
       const mpNombre = marketplace === "facebook" ? "Facebook Marketplace" : "MercadoLibre";
       if (!confirm(`¿Publicar «${p.ficha.titulo}» en ${mpNombre} ahora?`)) return;
       await api("/api/publicar", { marketplace, modo: "ids", ids: [p.id] });
-      toast(REMOTO ? `Listo, se lo pasé a tu PC. Se publicará en ${mpNombre} cuando esté prendida.` : `Publicando en ${mpNombre} en otra ventana. No la cierres.`, "paper-plane-tilt", true); }
+      toast(REMOTO ? `Listo, se lo pasé a tu PC. Se publicará en ${mpNombre} cuando esté prendida.` : (marketplace === "facebook" ? "Publicando en Facebook Marketplace, sin abrir ventanas. Puedes seguir usando la PC." : `Publicando en ${mpNombre} en otra ventana. No la cierres.`), "paper-plane-tilt", true); }
     cargar();
   } catch (err) { toast(err.message, "warning-circle", true); }
   finally { ocupado(b, false); }
@@ -424,7 +424,7 @@ if (publicarColaAntiguo) publicarColaAntiguo.onclick = async () => {
   ocupado(publicarColaAntiguo, true);
   try {
     await api("/api/publicar", { marketplace, modo: "cola" });
-    toast(REMOTO ? `Listo, se lo pasé a tu PC. Publicará la cola en ${mpNombre} cuando esté prendida.` : `Publicando en ${mpNombre} en otra ventana. No la cierres.`, "paper-plane-tilt", true); cargar(); }
+    toast(REMOTO ? `Listo, se lo pasé a tu PC. Publicará la cola en ${mpNombre} cuando esté prendida.` : (marketplace === "facebook" ? "Publicando en Facebook Marketplace, sin abrir ventanas. Puedes seguir usando la PC." : `Publicando en ${mpNombre} en otra ventana. No la cierres.`), "paper-plane-tilt", true); cargar(); }
   catch (e) { toast(e.message, "warning-circle", true); }
   finally { ocupado(publicarColaAntiguo, false); }
 };
