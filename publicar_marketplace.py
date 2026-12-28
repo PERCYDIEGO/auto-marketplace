@@ -308,6 +308,14 @@ def _mandar_catalogo(bot, fila: dict, item_id: str, pdf: Path | None) -> None:
         log(f"   ✗ Catálogo a {fila['comprador']}: {exc}")
 
 
+def _consejo_sesion(texto: str) -> str:
+    """Un monitor lento no es una sesión caída: no mandar a reconectar una cuenta sana."""
+    import monitor_sesion
+    if monitor_sesion.MONITOR_CALLADO in texto:
+        return "Se vuelve a intentar solo en unos minutos."
+    return "Abre «Cargar prenda» y conecta Facebook de nuevo."
+
+
 def revisar_mensajes(max_abrir: int = 8) -> int:
     """Lee la bandeja de VENTA de Marketplace (solo conversaciones de tus prendas) con Chrome oculto,
     guarda los mensajes nuevos y envía las respuestas que escribiste en la página /mensajes.
@@ -414,7 +422,7 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
         msj.guardar_estado(revisado=almacen.ahora(), error="")
         log(f"Mensajes: {len(filas)} conversación(es) revisadas, {enviados} respuesta(s) enviadas.")
     except ErrorSesion as exc:
-        msj.guardar_estado(revisado=almacen.ahora(), error=f"{exc} Abre «Cargar prenda» y conecta Facebook de nuevo.")
+        msj.guardar_estado(revisado=almacen.ahora(), error=f"{exc} {_consejo_sesion(str(exc))}")
         log(f"✗ Mensajes: {exc}")
     except ErrorMarketplace as exc:
         msj.guardar_estado(revisado=almacen.ahora(), error=str(exc))
@@ -602,9 +610,9 @@ def main() -> int:
         if motivo:
             # Misma cuenta de Facebook: no se hace actividad a la vez que Hipertex (Facebook lo castiga).
             log(f"Hipertex está usando la cuenta de Facebook ({motivo}). Lo hago en la próxima vuelta.")
-            estado(terminado=True, total=0, hechas=0, mensaje=f"esperando a Hipertex: {motivo}")
+            estado(terminado=True, total=0, hechas=0, mensaje=f"esperando: {motivo}")
             if a.mensajes:
-                msj.guardar_estado(error="Hipertex está usando la cuenta de Facebook. Lo intento de nuevo en unos minutos.")
+                msj.guardar_estado(error="La cuenta de Facebook está ocupada con otra tarea. Lo intento de nuevo en unos minutos.")
             return 0
 
     if a.mensajes:

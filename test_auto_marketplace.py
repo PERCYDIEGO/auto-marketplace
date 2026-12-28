@@ -81,6 +81,8 @@ class FichaTests(unittest.TestCase):
         self.assertIn("Hacemos tu modelo.", f["descripcion"])
         sin = ficha.generar("polo 20 soles", {"vendedor": {"whatsapp": "987654321"}, "incluir_whatsapp": False})
         self.assertNotIn("WhatsApp:", sin["descripcion"])
+        self.assertTrue(sin["descripcion"].endswith("Escríbenos por aquí y te pasamos nuestro WhatsApp."))
+        self.assertTrue(f["descripcion"].endswith("o por WhatsApp y te respondemos al toque."))
 
     def test_limites(self):
         f = self.g("polo " + "oversize " * 40 + " 20 soles")
@@ -825,6 +827,14 @@ class ApiTests(unittest.TestCase):
 
 
 class VenderPantallaTests(unittest.TestCase):
+    def test_el_numero_de_la_prenda_no_sale_en_el_titulo(self):
+        import catalogo
+        for titulo, limpio in (("Vestido Zara · 071", "Vestido Zara"), ("Vestido Zara · 071 · talla M", "Vestido Zara · talla M"),
+                               ("Pantalón Levi's 501", "Pantalón Levi's 501"), ("Jean · 1998", "Jean · 1998")):
+            self.assertEqual(catalogo._sin_numero(titulo), limpio)
+        texto = catalogo.speech({"ficha": {"titulo": "Vestido Zara · 071", "precio": 80}})
+        self.assertNotIn("071", texto)
+
     def test_nada_externo_bloquea_la_lista(self):
         html = (Path(__file__).resolve().parent / "ui" / "vender.html").read_text(encoding="utf-8")
         externos = re.findall(r"<(?:script|link)[^>]*https://[^>]*>", html)
@@ -1108,9 +1118,12 @@ class AutomaticoTests(unittest.TestCase):
         import app
         with mock.patch.object(app.nube, "remoto", return_value=True):
             c = app.app.test_client()
-            for ruta in ("/ui/tema.js", "/ui/icon.svg", "/ui/instalar.js", "/ui/icon-192.png", "/ui/icon-512.png", "/manifest.json", "/service-worker.js"):
+            for ruta in ("/ui/tema.js", "/ui/icon.svg", "/ui/instalar.js", "/ui/icon-192.png", "/ui/icon-512.png", "/manifest.json", "/service-worker.js",
+                         "/ui/iconos.css", "/ui/fuentes/Phosphor.woff2", "/ui/fuentes/Phosphor-Fill.woff2"):
                 r = c.get(ruta)
                 self.assertEqual(r.status_code, 200, ruta)
+                self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+                self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
                 r.close()
             for ruta in ("/", "/inventario", "/vender", "/ui/inventario.js"):
                 self.assertEqual(c.get(ruta).location, "/entrar", ruta)
@@ -1580,6 +1593,17 @@ class MercadoTests(unittest.TestCase):
         vieja = self.prenda("Vestido Zara", mercado={"consulta": "vestido zara", "fecha": "2020-01-01T00:00:00"})
         publicada = self.prenda("Vestido Zara", estado="publicado")
         self.assertEqual(mercado.pendientes([nueva, hecha, vieja, publicada]), [nueva, vieja])
+
+
+class ConsejoSesionTests(unittest.TestCase):
+    def test_monitor_lento_no_pide_reconectar(self):
+        import monitor_sesion
+        import publicar_marketplace as pub
+        cfg = {"monitor": {"activo": True, "cuenta": "fb-005"}}
+        callado = monitor_sesion.estado(cfg, [])["texto"]
+        ajena = monitor_sesion.estado(cfg, [{"id": "otra"}])["texto"]
+        self.assertIn("Se vuelve a intentar", pub._consejo_sesion(callado))
+        self.assertIn("conecta Facebook", pub._consejo_sesion(ajena))
 
 
 class MensajesTests(unittest.TestCase):

@@ -8,12 +8,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="/ui/tema.js?v=20261228modatexstore34"></script>
+<script src="/ui/tema.js?v=20261228modatexstore35"></script>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/ui/icon-180.png">
-<link rel="stylesheet" href="/ui/estilo.css?v=20261228modatexstore34">
-<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<link rel="stylesheet" href="/ui/estilo.css?v=20261228modatexstore35">
+<link rel="stylesheet" href="/ui/iconos.css?v=20261228modatexstore35">
 <style>
   .entrar { min-height: calc(100dvh - 85px); display: grid; place-items: center; padding: 24px 16px; }
   .entrar .card { width: min(400px, 100%); }
@@ -25,6 +25,7 @@
   .entrar .clave { position: relative; }
   .entrar .clave .input { width: 100%; padding-right: 92px; }
   .entrar .ver { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 0 12px; font-size: 14px; }
+  @media (pointer: coarse) { .entrar .ver { min-height: 44px; } }
   .entrar .msg { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; padding: 12px 16px; border-radius: var(--radius-sm); font-weight: 600; font-size: 14px; }
   .entrar .msg i { font-size: 18px; flex: none; margin-top: 1px; }
   .entrar .msg-error { background: var(--danger-soft); color: var(--danger); }
@@ -34,7 +35,7 @@
 </style>
 </head>
 <body>
-<main class="entrar">
+<main class="entrar"><h1 class="sr">Entrar a ModaTexStore</h1>
   <div class="card">
     <div class="marca">
       <img class="logo" src="/ui/logo.svg" alt="" width="104" height="104">
@@ -58,12 +59,19 @@
 </main>
 <footer class="licares"><span>Hecho por</span><img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></footer>
 <script>
+  try {
+    if (localStorage.getItem("am-salio")) {
+      sessionStorage.clear();
+      caches.keys().then(ks => ks.forEach(k => caches.open(k).then(c => c.keys().then(rs => rs.forEach(r => { if (new URL(r.url).pathname.startsWith("/foto/")) c.delete(r); })))));
+      localStorage.removeItem("am-salio");
+    }
+  } catch (e) { /* sin almacenamiento no hay nada que borrar */ }
   document.getElementById("ver").onclick = function () {
     var c = document.getElementById("clave"), ver = c.type === "password";
     c.type = ver ? "text" : "password"; this.textContent = ver ? "Ocultar" : "Mostrar";
     this.setAttribute("aria-pressed", String(ver));
   };
 </script>
-<script src="/ui/instalar.js?v=20261228modatexstore34"></script>
+<script src="/ui/instalar.js?v=20261228modatexstore35"></script>
 </body>
 </html>

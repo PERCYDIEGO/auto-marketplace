@@ -27,6 +27,8 @@
   }
 
   aplicar(guardado);
+  // Al salir, la pantalla de acceso borra lo que quedó en este equipo (borradores y fotos).
+  document.addEventListener("submit", e => { if (e.target.getAttribute("action") === "/salir") try { localStorage.setItem("am-salio", "1"); } catch {} });
   document.addEventListener("DOMContentLoaded", () => {
     const selector = document.getElementById("tema");
     if (!selector) return;
