@@ -74,7 +74,7 @@ const FILTROS = PUBLICAR_PAGE ? [
   ["publicado", "Publicadas", PUBLICADA],
   ["vendidas", "Vendidas", VENDIDA],
 ];
-const ESTADO_TXT = { borrador: "Por aprobar", en_cola: "Aprobada · sube sola a Marketplace", publicando: "Publicando ahora…",
+const ESTADO_TXT = { borrador: "Por aprobar", en_cola: "Aprobada · en turno para subir", publicando: "Publicando ahora…",
   publicado: "Publicada", error: "Por aprobar · hubo un problema", por_quitar: "Vendida · se quita de Marketplace", vendido: "Vendida",
   descartado: "Descartada" };
 const ESTADO_ICONO = { publicado: "check-circle", publicando: "circle-notch", borrador: "circle-dashed", en_cola: "clock",
