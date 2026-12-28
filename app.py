@@ -668,9 +668,8 @@ def api_catalogo_pdf():
     prendas = [d for d in almacen.todas() if catalogo.vendible(d) and (ids is None or d["id"] in ids)]
     cfg = almacen.config()
     marca = str(cfg.get("marca") or "").strip()
-    vendedor = cfg.get("vendedor") or {}
-    contacto = " · ".join(filter(None, (str(vendedor.get(campo) or "").strip()
-                                        for campo in ("whatsapp", "zona"))))
+    whatsapp = str((cfg.get("vendedor") or {}).get("whatsapp") or "").strip()
+    contacto = f"WhatsApp {whatsapp}" if whatsapp else ""
     try:
         pdf, omitidas = catalogo_pdf.generar(prendas, marca, contacto)
     except ValueError as e:

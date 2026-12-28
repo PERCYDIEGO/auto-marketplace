@@ -365,7 +365,7 @@ class ApiTests(unittest.TestCase):
         return almacen.poner_estado(d["id"], estado)
 
     def test_catalogo_pdf_portada_y_dos_paginas_de_prendas(self):
-        for _ in range(5):
+        for _ in range(7):
             self._prenda_pdf()
         cfg = {"marca": "ModaStore", "vendedor": {"whatsapp": "", "zona": "Lima"}}
         with mock.patch.object(almacen, "config", return_value=cfg):
@@ -377,6 +377,18 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(r.headers["X-Omitidas"], "0")
                 self.assertTrue(r.data.startswith(b"%PDF"))
                 self.assertEqual(len(re.findall(rb"/Type\s+/Page\b", r.data)), 3)
+
+    def test_catalogo_pdf_una_seccion_por_rango_de_precio(self):
+        import catalogo_pdf
+        for precio in (120, 60, None, 85, 61, 86):
+            d = self._prenda_pdf()
+            almacen.actualizar(d["id"], lambda x, precio=precio: x["ficha"].update(precio=precio))
+        with mock.patch.object(catalogo_pdf, "_interior", wraps=catalogo_pdf._interior) as interior, \
+                mock.patch.object(catalogo_pdf, "_tarjeta", wraps=catalogo_pdf._tarjeta) as tarjeta:
+            pdf, omitidas = catalogo_pdf.generar(almacen.todas(), "ModaStore")
+        self.assertEqual([x.args[3] for x in interior.call_args_list],
+                         ["Hasta S/ 60", "De S/ 61 a S/ 85", "De S/ 86 a más", "Consulta el precio"])
+        self.assertEqual([x.args[2]["precio"] for x in tarjeta.call_args_list], [60, 61, 85, 86, 120, None])
 
     def test_catalogo_pdf_ids_excluye_borradores_y_vendidas(self):
         borrador = self._prenda_pdf(estado="borrador")
