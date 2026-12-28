@@ -123,8 +123,8 @@ function resumen() {
   $("pend-t").textContent = partes.length ? partes.join(" · ") : "Marketplace al día";
   const trabajando = !!st.publicador;
   $("pend-p").textContent = trabajando ? "Lo está haciendo ahora. No cierres la ventana de Chrome que se abrió."
-    : "Se hace solo en los próximos 15 minutos, si la computadora está prendida. ¿No quieres esperar?";
-  $("aplicar").disabled = trabajando;
+    : st.freno || "Pulsa el botón para enviarlo a Marketplace. La computadora debe estar prendida.";
+  $("aplicar").disabled = trabajando || !!st.freno;
 
   const dicho = (PUBLICAR_PAGE ? `${aprobar.length} por aprobar` : `${pub.length} publicadas en Marketplace`)
     + (partes.length ? " · " + partes.join(" · ") : "");
@@ -621,7 +621,7 @@ async function cargar(manual = false, mantenerId = null) {
   try {
     const j = await api("/api/inventario");
     if (carga !== cargaInventario) return;
-    st.publicador = j.publicador;
+    st.publicador = j.publicador; st.freno = j.freno_publicar;
     const e = $("estado-pub"); e.classList.toggle("activo", !!j.publicador);
     const apagada = !j.publicador && window.PC_APAGADA; if (apagada) e.classList.add("activo");
     $("estado-txt").textContent = apagada ? "PC apagada" : !j.publicador ? "En espera" : j.publicador.modo === "precios" ? "Buscando precios…" : j.publicador.modo === "debate" ? `Debatiendo precios (${j.publicador.hechas || 0}/${j.publicador.total || 0})` : "Publicando…";

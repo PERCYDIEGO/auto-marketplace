@@ -531,6 +531,20 @@ def _pendientes_ajuste() -> bool:
                for p in almacen.todas())
 
 
+def _freno_publicar() -> str:
+    """Por qué la cola no puede salir ahora ("" si algo puede salir). Editar un anuncio que ya existe no tiene tope."""
+    cola = [p for p in almacen.todas() if p.get("estado") == "en_cola"]
+    if not cola or _pendientes_ajuste() or any(re.search(r"item/\d+|listing_id=\d+", p.get("url") or "") for p in cola):
+        return ""
+    ritmo = almacen.config().get("ritmo") or {}
+    desde, hasta, tope = (int(ritmo.get(k, v)) for k, v in (("hora_desde", 8), ("hora_hasta", 21), ("tope_diario", 8)))
+    if almacen.publicadas_hoy() >= tope:
+        return f"Hoy ya se subieron {tope}, el máximo por día para cuidar la cuenta. Mañana desde las {desde}:00 pulsa el botón."
+    if not desde <= almacen.ya().hour < hasta:
+        return f"Se publica de {desde}:00 a {hasta}:00. Pulsa el botón en ese horario."
+    return ""
+
+
 @app.get("/api/inventario")
 def api_inventario():
     import precios
@@ -568,6 +582,7 @@ def api_inventario():
             pendientes = []
     salida.sort(key=lambda r: r.get("numero_prenda") or 0, reverse=True)  # más reciente (número mayor) primero
     return jsonify({"ok": True, "prendas": salida, "publicador": corriendo(), "facebook": _sesion_guardada(),
+                    "freno_publicar": _freno_publicar(),
                     "mercado_libre": _sesion_mercado_libre(),
                     "sin_mercado": len(mercado.pendientes(todas)),
                     "descuento": mercado.descuento(),
@@ -966,11 +981,13 @@ def api_inventario_accion(pid: str):
 
 @app.post("/api/aplicar")
 def api_aplicar():
-    """Aplica ya en Marketplace lo pendiente (vendidas, precios y la cola) sin esperar la tarea de 15 min."""
+    """Aplica ya en Marketplace lo pendiente (vendidas, precios y la cola). Si la cola no puede salir hoy, dice por qué."""
     if corriendo():
         return _error("El publicador ya está trabajando. Lo pendiente entra en esta misma vuelta o en la siguiente.", 409)
     if not _pendientes_ajuste() and not any(p.get("estado") == "en_cola" for p in almacen.todas()):
         return _error("No hay nada pendiente: Marketplace ya está al día.")
+    if freno := _freno_publicar():
+        return _error(freno, 409)
     _lanzar([])
     return jsonify({"ok": True, "en_pc": nube.remoto()})
 

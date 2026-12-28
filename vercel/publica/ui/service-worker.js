@@ -1,5 +1,5 @@
-const CACHE = "auto-marketplace-shell-v25";
-const VERSION = "20261227modatexstore25";
+const CACHE = "auto-marketplace-shell-v26";
+const VERSION = "20261227modatexstore26";
 const SHELL = ["/", "/vender", `/ui/vender.js?v=${VERSION}`, `/ui/estilo.css?v=${VERSION}`, `/ui/app.js?v=${VERSION}`, `/ui/tema.js?v=${VERSION}`, "/ui/licares.svg", "/ui/logo.svg", "/manifest.json"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => Promise.all(SHELL.map(async ruta => {
