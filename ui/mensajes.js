@@ -229,6 +229,26 @@ function ponerTexto(t) {
   escribir(st.sel, ta.value); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 $("convs").onclick = e => { const b = e.target.closest("[data-k]"); if (b) abrir(b.dataset.k); };
+// El catálogo se baja sin salir del chat; si falla, se avisa aquí.
+$("panel-hilo").addEventListener("click", async e => {
+  const a = e.target.closest("a.auto-pdf");
+  if (!a) return;
+  e.preventDefault();
+  if (a.getAttribute("aria-busy")) return;
+  a.setAttribute("aria-busy", "true");
+  toast("Preparando el catálogo…", "clock");
+  const error = "No se pudo descargar el catálogo. Inténtalo de nuevo.";
+  try {
+    const r = await fetch("/api/catalogo.pdf", { cache: "no-store" });
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || error);
+    const url = URL.createObjectURL(await r.blob());
+    const baja = Object.assign(document.createElement("a"), { href: url, download: "catalogo-modatexstore.pdf" });
+    document.body.append(baja); baja.click(); baja.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast("Catálogo descargado.");
+  } catch (err) { toast(err instanceof TypeError ? error : err.message, "warning"); }
+  finally { a.removeAttribute("aria-busy"); }
+});
 $("panel-hilo").addEventListener("click", async e => {
   const t = e.target.closest("button"); if (!t) return;
   if (t.id === "volver") { const k = st.sel; st.sel = null; recordar(); pintarLista(); pintarHilo(); document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus(); return; }
