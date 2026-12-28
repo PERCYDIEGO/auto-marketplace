@@ -1707,6 +1707,14 @@ class MensajesTests(unittest.TestCase):
                                ("21/12/2023", "2023-12-21"), ("Enviaste una foto.", ""), ("", "")):
             self.assertEqual(self.m.fecha_de_fila(hora, visto), esperado, hora)
 
+    def test_la_pantalla_no_consulta_la_nube_por_cada_chat(self):
+        prenda = {"id": "20261219-213608-676d5f", "fotos": ["foto_1.jpg"], "ficha": {"titulo": "Vestido Zara", "precio": 90}}
+        self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido Zara", "vista": "Hola", "hora": "Jue"})
+        with mock.patch.object(self.m.almacen, "todas", return_value=[prenda]), \
+                mock.patch.object(self.m.almacen, "fotos", side_effect=AssertionError("una consulta por chat")):
+            c = self.m.para_pagina({})["conversaciones"][0]
+        self.assertEqual(c["foto"], "/foto/20261219-213608-676d5f/foto_1.jpg")
+
     def test_releer_un_chat_corrige_la_fecha_sin_duplicar(self):
         k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido Zara", "vista": "Hola", "hora": "Jue"})
         self.m.guardar_mensajes(k, [{"de": "Ana", "yo": False, "texto": "Hola", "cuando": "jueves 22:09"}])

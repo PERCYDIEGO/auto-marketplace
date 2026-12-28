@@ -65,7 +65,7 @@ function pintarLista() {
   }
   ul.innerHTML = st.convs.map(c => {
     const ult = c.mensajes[c.mensajes.length - 1];
-    const vista = ult ? (ult.yo ? "Tú: " : "") + ult.texto : c.vista;
+    const vista = ult ? (ult.yo ? "Tú: " : "") + (archivoDe(ult.texto) || ult.texto) : c.vista;
     const tag = etiquetaFila(c);
     return `<li><button type="button" class="conv${c.sin_leer ? " nueva" : ""}" data-k="${esc(c.clave)}"${c.clave === st.sel ? ' aria-current="true"' : ""}>
       ${c.foto ? `<img src="${esc(c.foto)}" alt="" loading="lazy">` : `<span class="sin-foto"><i class="ph ph-t-shirt" aria-hidden="true"></i></span>`}
@@ -79,7 +79,14 @@ function pintarLista() {
 }
 
 /* ---------- conversación ---------- */
-const burbuja = m => `<li class="burb ${m.yo ? "yo" : "ellos"}"><span class="sr">${m.yo ? "Tú" : esc(m.de)}:</span><p>${esc(m.texto)}</p><small>${esc(m.fecha ? fechaHora(m.fecha) : (m.cuando || "").replace(/\s?([ap])m$/i, " $1. m."))}</small></li>`;
+/* Facebook describe un archivo con esta frase: se muestra como archivo y, si es tu catálogo, se descarga. */
+const archivoDe = t => /^Un archivo adjunto, con el nombre (.+)$/.exec(t || "")?.[1] || "";
+function archivoHtml(nombre) {
+  const mio = nombre === "catalogo-modatexstore.pdf";
+  const dentro = `<i class="ph-fill ph-file${/\.pdf$/i.test(nombre) ? "-pdf" : ""}" aria-hidden="true"></i><span>${esc(nombre)}<small>${mio ? "Descargar el catálogo de hoy" : "Ábrelo desde Facebook"}</small></span>`;
+  return mio ? `<a class="auto-pdf" href="/api/catalogo.pdf">${dentro}</a>` : `<div class="auto-pdf">${dentro}</div>`;
+}
+const burbuja = m => `<li class="burb ${m.yo ? "yo" : "ellos"}"><span class="sr">${m.yo ? "Tú" : esc(m.de)}:</span>${archivoDe(m.texto) ? archivoHtml(archivoDe(m.texto)) : `<p>${esc(m.texto)}</p>`}<small>${esc(m.fecha ? fechaHora(m.fecha) : (m.cuando || "").replace(/\s?([ap])m$/i, " $1. m."))}</small></li>`;
 const ESTADO_ENVIO = {
   pendiente: ["clock", "Por enviar"],
   enviando: ["circle-notch", "Enviando…"],

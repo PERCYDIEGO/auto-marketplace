@@ -556,8 +556,8 @@ def para_pagina(cfg: dict) -> dict:
         p = prenda_de(c.get("titulo", ""), prendas)
         foto = ""
         if p:
-            fotos = almacen.fotos(p["id"])
-            foto = f"/foto/{p['id']}/{fotos[0].name}" if fotos else ""
+            fotos = p.get("fotos") or []  # ya vienen en la prenda: almacen.fotos() consulta la nube una vez por chat
+            foto = f"/foto/{p['id']}/{fotos[0]}" if fotos else ""
         envios = [x for x in cola if x["clave"] == k and x["estado"] != "enviado"]
         mensajes = [{**m, "fecha": m.get("fecha") or fecha_de(m.get("cuando", ""))} for m in c.get("mensajes") or []]
         if mensajes and not mensajes[-1]["fecha"] and c.get("leido_en"):  # el último siempre es de la última lectura
