@@ -7,10 +7,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="/ui/tema.js?v=20261227modatexstore28"></script>
+<script src="/ui/tema.js?v=20261228modatexstore31"></script>
+<link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/ui/icon-180.png">
-<link rel="stylesheet" href="/ui/estilo.css?v=20261227modatexstore28">
+<link rel="stylesheet" href="/ui/estilo.css?v=20261228modatexstore31">
 <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
@@ -38,6 +39,12 @@
     <div><b id="msj-error-tit">No pude revisar tus mensajes</b><p id="msj-error-txt"></p></div>
   </div>
 
+  <section class="card auto-barra" aria-labelledby="auto-t" id="auto-barra" hidden>
+    <div class="auto-txt"><h2 id="auto-t">Respuesta automática</h2><p id="auto-estado"></p></div>
+    <button type="button" class="btn btn-sm" id="auto-editar" aria-label="Editar la respuesta automática">Editar</button>
+    <input type="checkbox" class="interruptor" role="switch" id="auto-activa" aria-labelledby="auto-t" aria-describedby="auto-estado">
+  </section>
+
   <section class="card chat" aria-label="Conversaciones" id="chat">
     <div class="chat-lista" id="panel-lista">
       <div class="chat-barra">
@@ -50,12 +57,39 @@
       <div class="vacio" id="hilo-vacio"><i class="ph ph-chats-circle" aria-hidden="true"></i><b>Elige una conversación</b><span>Aquí ves lo que te escribió el comprador y le respondes.</span></div>
     </div>
   </section>
-  <p class="hint nota-msj"><i class="ph ph-shield-check" aria-hidden="true"></i> Solo se leen las conversaciones de tus publicaciones en Marketplace, no tus chats personales. Nada se envía sin que toques «Enviar».</p>
+  <p class="hint nota-msj"><i class="ph ph-shield-check" aria-hidden="true"></i> Solo se leen las conversaciones de tus publicaciones en Marketplace, no tus chats personales. Aparte de la respuesta automática, nada se envía sin que toques «Enviar».</p>
 </main>
 <footer class="licares"><span>Hecho por</span><img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></footer>
 
+<dialog id="dlg-auto" class="dlg-auto" aria-labelledby="da-t">
+  <form id="auto-form" novalidate>
+    <div class="card-head"><div><h2 id="da-t">Respuesta automática</h2><p>Lo que recibe el comprador al escribirte</p></div>
+      <div class="acc"><button type="button" class="btn btn-ghost btn-icon" data-cerrar aria-label="Cerrar"><i class="ph ph-x" aria-hidden="true"></i></button></div></div>
+    <div class="card-body">
+      <p class="hint">Se envía una sola vez a cada comprador que escriba desde que la enciendes, en unos 10 minutos. De 8 a. m. a 9 p. m.; lo que llegue de noche se responde desde las 8. No se envía si ya le respondiste.</p>
+      <div class="auto-cols">
+        <div class="auto-campos">
+          <div class="label"><label for="auto-texto">Mensaje</label><small id="auto-cuenta"></small></div>
+          <textarea class="textarea" id="auto-texto" maxlength="1000" aria-describedby="auto-cuenta auto-ayuda" autofocus></textarea>
+          <p class="hint" id="auto-ayuda"><b>{nombre}</b> y <b>{prenda}</b> se cambian solos por los de cada comprador.</p>
+          <label class="auto-op"><input type="checkbox" id="auto-catalogo"><span>Adjuntar el catálogo en PDF<small>Siempre el de hoy: solo prendas disponibles, con su precio.</small></span></label>
+        </div>
+        <div class="auto-previa"><b>Así se enviará <span id="auto-ejemplo"></span></b>
+          <div class="burb yo"><p id="auto-vista"></p></div>
+          <div class="burb yo auto-pdf" id="auto-pdf"><i class="ph-fill ph-file-pdf" aria-hidden="true"></i><span>catalogo-modatexstore.pdf<small>Catálogo de hoy</small></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="acciones">
+      <button type="button" class="btn" data-cerrar>Cancelar</button>
+      <button type="submit" class="btn btn-primary" id="auto-guardar">Guardar mensaje</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/ui/mensajes.js?v=20261227modatexstore28"></script>
-<script src="/ui/nav.js?v=20261227modatexstore28"></script>
+<script src="/ui/mensajes.js?v=20261228modatexstore31"></script>
+<script src="/ui/nav.js?v=20261228modatexstore31"></script>
+<script src="/ui/instalar.js?v=20261228modatexstore31"></script>
 </body>
 </html>
