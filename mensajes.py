@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import almacen
@@ -93,6 +93,24 @@ def fecha_de(cuando: str, leido: datetime | None = None) -> str:
         return f.isoformat()
     except ValueError:
         return ""
+
+
+def fecha_de_fila(hora: str, visto: str) -> str:
+    """Hora de la bandeja («1:44 pm», «22 de nov», «21/12/2023») → ISO, solo con el día si Facebook no da más."""
+    leido = datetime.fromisoformat(visto) if visto else None
+    if f := fecha_de(hora, leido):
+        return f
+    n = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})$", hora or "")
+    d = re.match(r"(\d{1,2}) de ([a-z]{3})", (hora or "").lower())
+    try:
+        if n:
+            return date(int(n[3]), int(n[2]), int(n[1])).isoformat()
+        if d and leido:
+            f = date(leido.year, _MESES.index(d[2]) + 1, int(d[1]))
+            return (f if f <= leido.date() else f.replace(year=f.year - 1)).isoformat()
+    except ValueError:
+        pass
+    return ""
 
 
 def leer_fila(texto: str) -> dict | None:
@@ -448,15 +466,20 @@ def para_pagina(cfg: dict) -> dict:
             foto = f"/foto/{p['id']}/{fotos[0].name}" if fotos else ""
         envios = [x for x in cola if x["clave"] == k and x["estado"] != "enviado"]
         mensajes = [{**m, "fecha": m.get("fecha") or fecha_de(m.get("cuando", ""))} for m in c.get("mensajes") or []]
+        if mensajes and not mensajes[-1]["fecha"] and c.get("leido_en"):  # el último siempre es de la última lectura
+            mensajes[-1]["fecha"] = fecha_de(mensajes[-1].get("cuando", ""), datetime.fromisoformat(c["leido_en"]))
+        fecha = max([mensajes[-1]["fecha"] if mensajes else "", fecha_de_fila(c.get("hora", ""), c.get("visto_en") or ""),
+                     *(x["creado"][:19] for x in envios if x["estado"] in ("pendiente", "enviando"))])
         convs.append({"clave": k, "comprador": c.get("comprador", ""), "titulo": c.get("titulo", ""),
-                      "vista": c.get("vista", ""), "hora": c.get("hora", ""), "mensajes": mensajes,
+                      "vista": c.get("vista", ""), "hora": c.get("hora", ""), "fecha": fecha, "mensajes": mensajes,
                       "por_responder": por_responder(c), "sin_leer": sin_leer(c), "nuevo_en": c.get("nuevo_en") or "",
                       "visto_en": c.get("visto_en") or "", "foto": foto, "orden": int(c.get("orden") or 0),
                       "prenda": {"id": p["id"], "precio": (p.get("ficha") or {}).get("precio"), "estado": p.get("estado"),
                                  "url": p.get("url") or ""} if p else None,
                       "envios": envios, "rapidas": rapidas(p, cfg), "sugerida": sugerir(c, p, cfg)})
-    # Primero las que esperan tu respuesta; dentro, en el orden de la bandeja de Facebook (la más reciente arriba).
-    convs.sort(key=lambda x: (not x["por_responder"], x["orden"]))
+    # Como cualquier chat: el último mensaje más reciente arriba. Sin fecha conocida vale cuándo se vio, para no esconderlo.
+    convs.sort(key=lambda x: x["orden"])
+    convs.sort(key=lambda x: x["fecha"] or x["visto_en"], reverse=True)
     return {"conversaciones": convs, "estado": estado(),
             "sin_leer": sum(1 for x in convs if x["sin_leer"]), "por_responder": sum(1 for x in convs if x["por_responder"])}
 

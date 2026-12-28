@@ -1666,6 +1666,20 @@ class MensajesTests(unittest.TestCase):
         self.assertEqual(self.m.leer_fila(base + "\n1:44 pm")["hora"], "1:44 pm")
         self.assertEqual(self.m.leer_fila(base)["hora"], "")
 
+    def test_la_lista_va_del_chat_mas_reciente_al_mas_antiguo(self):
+        fila = lambda q, hora: self.m.actualizar_fila({"comprador": q, "titulo": "Vestido", "vista": "Hola", "hora": hora})[0]  # noqa: E731
+        fila("Viejo", "21/12/2023")
+        medio = fila("Medio", "17 de nov")
+        self.m.guardar_mensajes(medio, [{"de": "Medio", "yo": False, "texto": "Hola", "cuando": "17 de noviembre de 2024, 7:22 am"}])
+        fila("Nuevo", "26/12/2025")
+        convs = self.m.para_pagina({})["conversaciones"]
+        self.assertEqual([c["comprador"] for c in convs if c["comprador"] != "Medio"], ["Nuevo", "Viejo"])
+        self.assertEqual({c["comprador"]: c["fecha"] for c in convs}["Viejo"], "2023-12-21")
+        visto = "2026-12-27T20:09:00"
+        for hora, esperado in (("8:04 pm", "2026-12-27T20:04:00"), ("22 de nov", "2026-11-22"), ("30 de dic", "2025-12-30"),
+                               ("21/12/2023", "2023-12-21"), ("Enviaste una foto.", ""), ("", "")):
+            self.assertEqual(self.m.fecha_de_fila(hora, visto), esperado, hora)
+
     def test_releer_un_chat_corrige_la_fecha_sin_duplicar(self):
         k, _ = self.m.actualizar_fila({"comprador": "Ana", "titulo": "Vestido Zara", "vista": "Hola", "hora": "Jue"})
         self.m.guardar_mensajes(k, [{"de": "Ana", "yo": False, "texto": "Hola", "cuando": "jueves 22:09"}])

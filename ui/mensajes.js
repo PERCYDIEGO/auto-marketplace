@@ -34,10 +34,10 @@ async function api(url, cuerpo) {
 }
 // «Hoy, 8:04 p. m.» · «29 nov, 3:12 p. m.» · «11 dic 2023, 9:05 a. m.»
 const fechaHora = iso => {
-  const f = new Date(iso), hoy = new Date(), ayer = new Date(); ayer.setDate(ayer.getDate() - 1);
+  const soloDia = iso.length === 10, f = new Date(soloDia ? iso + "T00:00" : iso), hoy = new Date(), ayer = new Date(); ayer.setDate(ayer.getDate() - 1);
   const dia = f.toDateString() === hoy.toDateString() ? "Hoy" : f.toDateString() === ayer.toDateString() ? "Ayer"
     : f.toLocaleDateString("es-PE", { day: "numeric", month: "short", ...(f.getFullYear() !== hoy.getFullYear() && { year: "numeric" }) });
-  return `${dia}, ${f.toLocaleTimeString("es-PE", { hour: "numeric", minute: "2-digit", hour12: true })}`;
+  return soloDia ? dia : `${dia}, ${f.toLocaleTimeString("es-PE", { hour: "numeric", minute: "2-digit", hour12: true })}`;
 };
 const haceCuanto = s => {
   if (!s) return "";
@@ -70,7 +70,7 @@ function pintarLista() {
     return `<li><button type="button" class="conv${c.sin_leer ? " nueva" : ""}" data-k="${esc(c.clave)}"${c.clave === st.sel ? ' aria-current="true"' : ""}>
       ${c.foto ? `<img src="${esc(c.foto)}" alt="" loading="lazy">` : `<span class="sin-foto"><i class="ph ph-t-shirt" aria-hidden="true"></i></span>`}
       <span class="conv-txt">
-        <span class="conv-arriba"><b>${esc(c.comprador)}</b><small>${esc(ult?.fecha ? fechaHora(ult.fecha) : ult?.cuando || c.hora)}</small></span>
+        <span class="conv-arriba"><b>${esc(c.comprador)}</b><small>${esc(c.fecha ? fechaHora(c.fecha) : ult?.cuando || c.hora)}</small></span>
         <span class="conv-arriba"><span class="conv-prenda">${esc(c.titulo)}</span>${tag}</span>
         <span class="conv-vista">${c.sin_leer ? '<span class="sr">Mensaje nuevo: </span>' : ""}${esc(vista)}</span>
       </span></button></li>`;
@@ -79,7 +79,7 @@ function pintarLista() {
 }
 
 /* ---------- conversación ---------- */
-const burbuja = m => `<li class="burb ${m.yo ? "yo" : "ellos"}"><span class="sr">${m.yo ? "Tú" : esc(m.de)}:</span><p>${esc(m.texto)}</p><small>${esc(m.fecha ? fechaHora(m.fecha) : m.cuando)}</small></li>`;
+const burbuja = m => `<li class="burb ${m.yo ? "yo" : "ellos"}"><span class="sr">${m.yo ? "Tú" : esc(m.de)}:</span><p>${esc(m.texto)}</p><small>${esc(m.fecha ? fechaHora(m.fecha) : (m.cuando || "").replace(/\s?([ap])m$/i, " $1. m."))}</small></li>`;
 const ESTADO_ENVIO = {
   pendiente: ["clock", "Por enviar"],
   enviando: ["circle-notch", "Enviando…"],
