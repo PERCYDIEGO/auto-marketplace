@@ -702,6 +702,10 @@ class ApiTests(unittest.TestCase):
 
             with ThreadPoolExecutor(max_workers=1) as ejecutor:
                 self.assertEqual(list(ejecutor.map(confirmar, ("admin-uno",))), [200])
+            self.assertEqual(confirmar("admin-uno"), 409)  # ya está en cola
+            almacen.poner_estado(pid, "borrador", "Enviada a Por aprobar")  # vuelve con su aprobación vieja
+            self.assertEqual(confirmar("admin-uno"), 200)
+            self.assertEqual((almacen.leer(pid)["estado"], len(almacen.leer(pid)["aprobaciones"])), ("en_cola", 1))
             self.assertTrue(almacen.puede_publicar(almacen.leer(pid)))
             self.assertEqual(self.c.post("/api/publicar", json=publicacion).status_code, 200)
             lanzar.assert_called_once()

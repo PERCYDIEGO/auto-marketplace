@@ -799,9 +799,8 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict], correo: str 
         raise RechazoAprobacion("Busca anuncios vigentes antes de aprobar el precio.", 409)
     if firma != cuerpo.get("fuentes") or fuentes({**d, "ficha": f})["firma"] != firma:
         raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
-    actuales = almacen.aprobaciones(d, f)
-    if any(str(x.get("dispositivo_id")) == dispositivo for x in actuales):
-        raise RechazoAprobacion("Esta prenda ya fue aprobada por un admin.", 409)
+    # Volvió a «Por aprobar» con su aprobación vieja: la nueva del mismo equipo la reemplaza (no suma ni se rechaza).
+    actuales = [x for x in almacen.aprobaciones(d, f) if str(x.get("dispositivo_id")) != dispositivo]
     aprobacion = {"dispositivo_id": dispositivo, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f),
                   "fuentes": firma, "admin": True, "correo": correo}
     if rev["estimado"]:
