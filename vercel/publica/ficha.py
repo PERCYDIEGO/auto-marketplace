@@ -408,7 +408,8 @@ def _descripcion(d: dict, cfg: dict, rnd: random.Random) -> str:
     pie = (cfg.get("pie") or "").strip()
     if pie:
         lineas += ["", pie]
-    lineas += ["", "Escríbenos por aquí o por WhatsApp y te respondemos al toque."]
+    lineas += ["", "Escríbenos por aquí o por WhatsApp y te respondemos al toque." if cfg.get("incluir_whatsapp", True)
+               else "Escríbenos por aquí y te pasamos nuestro WhatsApp."]
     texto = "\n".join(lineas)
     texto = re.sub(r"\n{3,}", "\n\n", texto).strip()
     return texto[:DESCRIPCION_MAX]

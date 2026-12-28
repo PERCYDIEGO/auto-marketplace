@@ -4,7 +4,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const soles = n => "S/ " + Number(n || 0).toLocaleString("es-PE");
 const PUBLICAR_PAGE = location.pathname === "/publicar";
 const st = { prendas: [], firma: "", filtro: PUBLICAR_PAGE ? "aprobar" : "publicado", ordenar: "reciente", q: "", publicador: null, valores: {}, enVuelo: new Set(), error: false, resumenDicho: "" };
-let cargaInventario = 0;
+let cargaInventario = 0, cargando = 0;
 
 /* ---------- utilidades ---------- */
 function toast(msg, icon = "check-circle", accion = null) {
@@ -40,7 +40,7 @@ function dispositivoId() {
   }
 }
 async function api(url, cuerpo) {
-  const op = cuerpo === undefined ? { cache: "no-store" }
+  const op = cuerpo === undefined ? { cache: "no-store", signal: AbortSignal.timeout?.(60000) }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
   const r = await fetch(url, op).catch(() => {
     throw Object.assign(new Error("Sin conexión. Revisa tu internet y vuelve a intentar."), { red: true });
@@ -65,7 +65,7 @@ function publicadaEnMarketplace(p) {
   return Boolean(p.publicado && /\bmarketplace\b/i.test(p.detalle || ""));
 }
 const PUBLICADA = p => p.estado === "publicado" && publicadaEnMarketplace(p);
-const VENDIDA = p => (p.estado === "vendido" || p.estado === "por_quitar") && publicadaEnMarketplace(p);
+const VENDIDA = p => p.estado === "vendido" || p.estado === "por_quitar";
 const FILTROS = PUBLICAR_PAGE ? [
   ["aprobar", "Por aprobar", POR_APROBAR],
   ["turno", "Por subir", EN_TURNO],
@@ -147,7 +147,11 @@ function pintarFiltros() {
   if (!$("filtros").children.length) {
     $("filtros").innerHTML = FILTROS.map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="false">${t}<span></span></button>`).join("");
     // Filtro recuperado tras recargar: en celular puede quedar fuera de la franja.
-    setTimeout(() => $("filtros").querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "center" }));
+    // Se mueve solo la franja: scrollIntoView arrastraba la página y escondía el título de Publicar.
+    setTimeout(() => {
+      const f = $("filtros"), b = f.querySelector('[aria-pressed="true"]');
+      if (b) f.scrollLeft += b.getBoundingClientRect().left - f.getBoundingClientRect().left - (f.clientWidth - b.offsetWidth) / 2;
+    });
   }
   for (const [k, , fn] of FILTROS) {
     const b = $("filtros").querySelector(`[data-f="${k}"]`), n = st.prendas.filter(fn).length;
@@ -176,6 +180,8 @@ function porQue(sug, id, clase = "") {
 // «Marketplace S/ 55 · anuncios de S/ 40 a 140» (rango real) o «Estimado S/ 140 · 130–150».
 const FUENTE = { mercado: "Marketplace", tienda: "Según tienda", estimado: "Estimado" };
 const etiquetaSug = sug => FUENTE[sug.fuente] || "Estimado";
+// Tu mínimo por precio de tienda puede pasar lo que piden otros: se dice, y no se ofrece «Usar».
+const sobreRango = sug => Boolean(sug.piso_aplicado && Number(sug.precio) > Number(sug.max));
 const rangoSug = sug => sug.fuente === "mercado" ? `anuncios de S/ ${Number(sug.min)} a ${Number(sug.max)}`
   : sug.fuente === "tienda" ? `nueva en tienda hasta S/ ${Number(sug.max)}` : `${Number(sug.min)}–${Number(sug.max)}`;
 
@@ -418,7 +424,7 @@ function filaAprobar(p) {
         <div class="ops ap-ops-principal">
           ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${!p.revision_precio?.firma || st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
           <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
-          ${duplicado ? "" : `<p class="hint aprobacion-paso">Falta que un admin apruebe</p>`}
+          ${duplicado ? "" : `<p class="hint aprobacion-paso">Falta tu aprobación</p>`}
         </div>
         <details class="ap-desc" data-desc="${id}">
           <summary><i class="ph ph-text-align-left" aria-hidden="true"></i>Descripción <small>(se publica así · toca para revisar)</small></summary>
@@ -458,8 +464,8 @@ function fila(p) {
       ${boton}
     </div>
     ${sug.precio ? `<div class="sug">
-      <span>${etiquetaSug(sug)} <b>${soles(sug.precio)}</b> · ${rangoSug(sug)}</span>${confianzaHtml(sug)}
-      ${Number(sug.precio) !== Number(f.precio) ? `<button type="button" class="btn btn-ghost btn-xs" data-usar="${id}" data-valor="${Number(sug.precio)}">Usar ${soles(sug.precio)}</button>` : ""}
+      <span>${sobreRango(sug) ? "Tu mínimo por precio de tienda" : etiquetaSug(sug)} <b>${soles(sug.precio)}</b> · ${sobreRango(sug) && sug.fuente !== "mercado" ? "suele valer " : ""}${rangoSug(sug)}</span>${confianzaHtml(sug)}
+      ${Number(sug.precio) !== Number(f.precio) && !sobreRango(sug) ? `<button type="button" class="btn btn-ghost btn-xs" data-usar="${id}" data-valor="${Number(sug.precio)}">Usar ${soles(sug.precio)}</button>` : ""}
       ${porQue(sug, id)}
     </div>` : `<div class="sug"><span>${esc(sug.razon || "")}</span></div>`}`;
 
@@ -469,6 +475,7 @@ function fila(p) {
   if (p.estado === "descartado") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Recuperar</button>`;
   if (p.estado === "por_quitar") ops += `<button type="button" class="btn btn-sm" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>No se vendió</button>`;
   if (p.estado === "vendido") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="republicar" data-id="${id}"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Publicar de nuevo</button>`;
+  if (p.estado === "vendido" && !publicadaEnMarketplace(p)) ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>No se vendió</button>`;
 
   return `<li data-id="${id}" tabindex="-1" class="${vendida ? "es-vendida" : ""}">
     ${foto}
@@ -551,7 +558,7 @@ function pintarRevision() {
   const estimadas = pendientes.filter(p => claseRevision(p) === "estimadas").length;
   const sin = pendientes.length - con - estimadas;
   const admiteEstimadas = pendientes.some(p => Object.hasOwn(p.revision_precio || {}, "estimado"));
-  const texto = `${con} con fuentes${admiteEstimadas ? ` · ${estimadas} estimadas` : ""} · ${sin} pendientes de fuentes`;
+  const texto = `${con} con anuncios parecidos${admiteEstimadas ? ` · ${estimadas} con precio calculado` : ""} · ${sin} sin anuncios`;
   const resumenPrecio = $("revision-resumen");
   if (resumenPrecio.textContent !== texto) resumenPrecio.textContent = texto;
   if (!grupo.querySelector('[data-revision="estimadas"]')) {
@@ -560,7 +567,7 @@ function pintarRevision() {
     boton.dataset.revision = "estimadas";
     sinFuentes.before(boton);
   }
-  const botones = {con: [`Con fuentes (${con})`, con], estimadas: [`Estimadas (${estimadas})`, estimadas], sin: [`Pendientes de fuentes (${sin})`, sin], todas: [`Todas (${pendientes.length})`, pendientes.length]};
+  const botones = {con: [`Con anuncios parecidos (${con})`, con], estimadas: [`Precio calculado (${estimadas})`, estimadas], sin: [`Sin anuncios (${sin})`, sin], todas: [`Todas (${pendientes.length})`, pendientes.length]};
   for (const b of grupo.querySelectorAll("[data-revision]")) {
     const [rotulo, cantidad] = botones[b.dataset.revision];
     const activo = st.filtro === "aprobar" && st.revision === b.dataset.revision;
@@ -568,7 +575,6 @@ function pintarRevision() {
     if (b.textContent !== rotulo) b.textContent = rotulo;
     b.disabled = !cantidad && !activo;
     b.setAttribute("aria-pressed", String(activo));
-    b.classList.toggle("btn-primary", activo);
   }
 }
 
@@ -618,6 +624,7 @@ function pintar() {
 
 async function cargar(manual = false, mantenerId = null) {
   const carga = ++cargaInventario;
+  cargando++;
   try {
     const j = await api("/api/inventario");
     if (carga !== cargaInventario) return;
@@ -677,7 +684,7 @@ async function cargar(manual = false, mantenerId = null) {
         <button type="button" class="btn btn-sm" id="reintentar"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Reintentar</button></li>`;
       $("reintentar").onclick = () => cargar(true);
     }
-  }
+  } finally { cargando--; }
 }
 
 function avisoCorte(titulo) {
@@ -706,6 +713,8 @@ async function guardarPrecio(id, valor, btn) {
   const n = Number(valor);
   if (!Number.isInteger(n) || n < 1 || n > 99999) { toast("Escribe el precio en soles, sin decimales, entre 1 y 99 999.", "warning"); return; }
   const p = st.prendas.find(x => x.id === id), antes = Number(p?.ficha.precio);
+  const sug = p?.sugerido || {};
+  if (btn && n !== antes && precioFueraRango(n, sug) && !confirm(`${soles(n)} es mucho ${n < sug.min ? "menos" : "más"} de lo que suele valer (${soles(sug.min)} a ${soles(sug.max)}).\n\n¿Guardar ese precio?`)) return;
   const inp = document.querySelector(`[data-precio="${id}"]`);
   st.enVuelo.add(id); ocupado(btn, true); if (inp) inp.readOnly = true;
   try {
@@ -1027,6 +1036,7 @@ async function pedirRevision(btn, id, debate) {
 $("debates-precio").onclick = e => pedirRevision(e.currentTarget, null, true);
 
 $("aplicar").onclick = async () => {
+  if (!confirm(`${$("pend-t").textContent}\n\nSe hace ahora en Facebook Marketplace. Se publican hasta 8 prendas por día.\n\n¿Lo hago?`)) return;
   const b = $("aplicar"); ocupado(b, true);
   try { await api("/api/aplicar", {}); toast(REMOTO ? "Listo, tu PC aplicará los cambios cuando esté prendida." : "Empezó, sin abrir ventanas. No apagues la computadora hasta que termine."); }
   catch (e) { toast(e.message, "warning"); }
@@ -1058,7 +1068,7 @@ if (PUBLICAR_PAGE) {
   $("resumen-aprobacion").hidden = false;
   $("control-publicacion").hidden = false;
   $("t-inv").textContent = "Prendas listas para confirmar";
-  $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra la aprobación del admin antes de publicar.";
+  $("t-inv").nextElementSibling.textContent = "Revisa la foto y la talla, confirma el precio y aprueba. Al aprobar, la prenda pasa a la fila para publicarse.";
   $("buscar").placeholder = "Buscar para confirmar";
   document.querySelectorAll(".nav a").forEach(a => a.removeAttribute("aria-current"));
   document.querySelector('.nav a[href="/publicar"]')?.setAttribute("aria-current", "page");
@@ -1069,6 +1079,7 @@ addEventListener("pagehide", recordar);
 document.addEventListener("visibilitychange", () => { if (document.hidden) recordar(); });
 $("lista").addEventListener("input", recordar);
 cargar(true);
+// Si la anterior sigue en camino no se pide otra: con el servidor lento, cada una descartaba a la anterior y la lista no salía nunca.
 setInterval(() => {
-  if (!document.hidden && !st.guardandoPrecio.size && !$("dlg-vendida").open) cargar();
+  if (!cargando && !document.hidden && !st.guardandoPrecio.size && !$("dlg-vendida").open) cargar();
 }, 8000);

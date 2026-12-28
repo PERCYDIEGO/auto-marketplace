@@ -71,6 +71,7 @@ CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(","
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
 LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg",
+          "/ui/iconos.css", "/ui/fuentes/Phosphor.woff2", "/ui/fuentes/Phosphor-Fill.woff2",
           "/ui/logo.svg", "/ui/icon-180.png", "/ui/icon-192.png", "/ui/icon-512.png",
           "/ui/instalar.js", "/ui/licares.svg", "/manifest.json", "/service-worker.js")
 RUTAS_VENDEDORA = {
@@ -251,12 +252,21 @@ def pagina_vender():
     return resp
 
 
+@app.after_request
+def cabeceras(resp):
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    return resp
+
+
 @app.get("/ui/<path:archivo>")
 def ui(archivo: str):
-    if Path(archivo).suffix.lower() not in {".css", ".js", ".svg", ".png"}:
+    if Path(archivo).suffix.lower() not in {".css", ".js", ".svg", ".png", ".woff2"}:
         abort(404)
     resp = send_from_directory(RAIZ / "ui", archivo)
-    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Cache-Control"] = "public, max-age=31536000" if archivo.endswith(".woff2") else "no-cache"
     return resp
 
 
@@ -657,7 +667,8 @@ def api_catalogo():
     prendas = almacen.todas()
     resp = jsonify({"ok": True, "prendas": [catalogo.tarjeta(d) for d in prendas if catalogo.vendible(d)],
                     "vendidas": [catalogo.tarjeta(d) for d in prendas if catalogo.vendida_reciente(d)],
-                    "rol": rol, "remoto": remoto})
+                    "rol": rol, "remoto": remoto,
+                    "whatsapp": (almacen.config().get("vendedor") or {}).get("whatsapp") or ""})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

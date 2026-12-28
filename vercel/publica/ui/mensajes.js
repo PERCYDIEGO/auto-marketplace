@@ -22,7 +22,7 @@ function toast(msg, icon = "check-circle") {
 }
 const REMOTO = !["127.0.0.1", "localhost"].includes(location.hostname);
 async function api(url, cuerpo) {
-  const op = cuerpo === undefined ? { cache: "no-store" }
+  const op = cuerpo === undefined ? { cache: "no-store", signal: AbortSignal.timeout?.(60000) }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
   const r = await fetch(url, op).catch(() => {
     throw Object.assign(new Error("Sin conexión. Tu respuesta sigue aquí: vuelve a intentar cuando tengas internet."), { red: true });
@@ -123,10 +123,15 @@ function pintarHilo(nueva = false) {
     // y no se toca el cuadro donde estás escribiendo.
     const log = panel.querySelector(".burbujas"), caja = panel.querySelector(".hilo-scroll");
     const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 40;
-    const ya = Number(log.dataset.n || 0);
-    if (c.mensajes.length > ya && ya > 0) log.insertAdjacentHTML("beforeend", c.mensajes.slice(ya).map(burbuja).join(""));
-    else if (c.mensajes.length !== ya) log.innerHTML = c.mensajes.map(burbuja).join("") || vacioHilo();
-    log.dataset.n = c.mensajes.length;
+    // El servidor manda los últimos 200: al llegar uno nuevo se va el primero y la cantidad no cambia.
+    const antes = panel.burbujas, ahora = c.mensajes.map(burbuja);
+    let fuera = 0;
+    while (fuera < antes.length && !antes.slice(fuera).every((h, i) => h === ahora[i])) fuera++;
+    if (fuera < antes.length) {
+      for (let i = 0; i < fuera; i++) log.firstElementChild.remove();
+      log.insertAdjacentHTML("beforeend", ahora.slice(antes.length - fuera).join(""));
+    } else if (antes.length || ahora.length) log.innerHTML = ahora.join("") || vacioHilo();
+    panel.burbujas = ahora;
     const env = panel.querySelector(".envios"), nuevoEnv = enviosHtml(c);
     if (env.dataset.f !== nuevoEnv) { env.innerHTML = nuevoEnv; env.dataset.f = nuevoEnv; }
     const rap = panel.querySelector(".rapidas"), nuevoRap = rapidasHtml(c);
@@ -138,6 +143,7 @@ function pintarHilo(nueva = false) {
   const info = p ? `${soles(p.precio)}${p.estado === "vendido" || p.estado === "por_quitar" ? " · vendida" : ""}` : "";
   panel.dataset.k = c.clave;
   const rap = rapidasHtml(c), env = enviosHtml(c);
+  panel.burbujas = c.mensajes.map(burbuja);
   panel.innerHTML = `
     <div class="hilo-cab">
       <button type="button" class="btn btn-ghost btn-icon volver" id="volver" aria-label="Volver a la lista"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
@@ -146,7 +152,7 @@ function pintarHilo(nueva = false) {
       ${p && p.url ? `<a class="btn btn-sm btn-ghost" href="${esc(p.url)}" target="_blank" rel="noopener" title="Ver publicación" aria-label="Ver publicación (se abre en otra pestaña)"><i class="ph ph-arrow-square-out" aria-hidden="true"></i><span class="txt-largo">Ver publicación</span><span class="sr"> (se abre en otra pestaña)</span></a>` : ""}
     </div>
     <div class="hilo-scroll">
-      <ol class="burbujas" role="log" aria-labelledby="hilo-t" tabindex="0" data-n="${c.mensajes.length}">${c.mensajes.map(burbuja).join("") || vacioHilo()}</ol>
+      <div role="log" aria-labelledby="hilo-t" tabindex="0"><ol class="burbujas">${panel.burbujas.join("") || vacioHilo()}</ol></div>
       <ul class="envios" aria-live="polite" aria-label="Tus respuestas por enviar">${env}</ul>
     </div>
     <form class="redactar" id="redactar">
@@ -197,9 +203,13 @@ function pintarEstado() {
     : e.error ? "<b>En pausa</b> · no se pudieron revisar los mensajes"
     : window.PC_APAGADA ? "<b>En pausa</b> · sale cuando se prenda la PC" : `<b>Encendida</b>${a.catalogo ? " · con catálogo PDF" : ""}`;
 }
+let ultimaCarga = 0, cargando = 0;
 async function cargar(nueva = false) {
+  const carga = ++ultimaCarga;
+  cargando++;
   try {
     const j = await api("/api/mensajes");
+    if (carga !== ultimaCarga) return; // llegó tarde: hay una más nueva
     if (!st.guardandoAuto) st.auto = j.auto;
     st.publicador = j.publicador; st.estado = j.estado || {}; st.cada = j.cada_minutos || 10; st.error = "";
     // «Revisar ahora» se reactiva cuando termina la revisión (o al minuto si nunca arrancó).
@@ -217,8 +227,8 @@ async function cargar(nueva = false) {
     document.querySelectorAll("[data-nav-num]").forEach(b => { b.hidden = !n; b.textContent = n; b.setAttribute("aria-label", `${n} sin leer`); });
   } catch (e) {
     const corte = e.red ? "Sin conexión" : "No se pudo actualizar";
-    if (st.error !== corte) { st.error = corte; pintarEstado(); }
-  }
+    if (carga === ultimaCarga && st.error !== corte) { st.error = corte; pintarEstado(); }
+  } finally { cargando--; }
 }
 
 /* ---------- eventos ---------- */
@@ -320,7 +330,7 @@ function vistaAuto() {
 }
 async function guardarAuto(cambios) {
   st.guardandoAuto = true;  // que la actualización de cada 8 s no pise lo que se está guardando
-  try { st.auto = (await api("/api/mensajes/auto", { ...st.auto, ...cambios })).auto; }
+  try { st.auto = (await api("/api/mensajes/auto", { ...st.auto, ...cambios })).auto; ultimaCarga++; }  // una consulta que salió antes trae el valor viejo
   finally { st.guardandoAuto = false; pintarEstado(); }
 }
 $("auto-activa").onchange = async e => {
@@ -356,4 +366,4 @@ try {
   if (m) { st.sel = m.sel; st.borradores = m.borradores || {}; }
 } catch { /* memoria dañada: se empieza de cero */ }
 cargar(true);
-setInterval(() => { if (!document.hidden) cargar(); }, 8000);
+setInterval(() => { if (!cargando && !document.hidden) cargar(); }, 8000);

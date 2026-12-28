@@ -171,6 +171,7 @@ async function cargar() {
       st.firma = firma;
       st.cargado = true;
       st.prendas = datos.prendas;
+      st.whatsapp = datos.whatsapp;
       st.vendidas = datos.vendidas;
       $("inventario").hidden = datos.rol !== "admin";
       $("salir").hidden = !datos.remoto;
@@ -368,7 +369,7 @@ function abrirWhatsApp(speech) {
 }
 
 $("whatsapp").onclick = async () => {
-  const speech = st.ficha.speech, archivo = st.archivo;
+  const speech = [st.ficha.speech, ["ModaTexStore", st.whatsapp && "WhatsApp " + st.whatsapp].filter(Boolean).join(" · ")].join("\n\n"), archivo = st.archivo;
   const datos = archivo && { files: [archivo] };
   if (!datos || !navigator.canShare?.(datos)) { abrirWhatsApp(speech); return; }
   try { await navigator.share({ ...datos, text: speech }); }

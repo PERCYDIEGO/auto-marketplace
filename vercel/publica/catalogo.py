@@ -63,11 +63,16 @@ def talla(d: dict) -> str:
     return ""
 
 
+def _sin_numero(titulo: str) -> str:
+    """«Vestido Zara · 071» → «Vestido Zara»: el número es del inventario, no del título."""
+    return re.sub(r"\s*·\s*\d{3}(?=\s*(?:·|$))", "", titulo or "")
+
+
 def partes_speech(d: dict) -> dict:
     if d.get("speech"):
         return d["speech"]
     f = d.get("ficha") or {}
-    titulo = re.sub(r"\s*·?\s*" + _MENCION_TALLA.pattern, " ", f.get("titulo") or "", flags=re.I).strip(" ·,.-")
+    titulo = re.sub(r"\s*·?\s*" + _MENCION_TALLA.pattern, " ", _sin_numero(f.get("titulo")), flags=re.I).strip(" ·,.-")
     titulo = " ".join(PRECIO_EN_TEXTO.sub("", titulo).split()).strip(" ·,.-") or "prenda"
     _, _, femenina = _encontrar_prenda(_sin_tildes(titulo.lower()))
     articulo = "esta" if femenina else "este"
@@ -118,7 +123,7 @@ def tarjeta(d: dict) -> dict:
     return {
         "id": pid,
         "codigo": d.get("codigo_prenda") or (f"Prenda {int(numero):03d}" if str(numero).isdigit() else ""),
-        "titulo": f.get("titulo", ""),
+        "titulo": _sin_numero(f.get("titulo")),
         "precio": f.get("precio"),
         "talla": talla(d),
         "tipo": precios.tipo_de(d),
