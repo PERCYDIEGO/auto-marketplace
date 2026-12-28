@@ -519,7 +519,7 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 .conv[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .conv[aria-current="true"] .conv-prenda, .conv[aria-current="true"] .conv-arriba small { color: var(--text-2); }
 .conv img, .conv .sin-foto { width: 48px; height: 48px; border-radius: var(--radius-sm); object-fit: cover; background: var(--sunken); border: 1px solid var(--border); display: grid; place-items: center; color: var(--text-3); font-size: 20px; }
-.conv-txt { display: grid; gap: 2px; min-width: 0; }
+.conv-txt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .conv-arriba { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .conv-arriba b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-arriba small, .conv-arriba .tag { margin-left: auto; flex: none; }
