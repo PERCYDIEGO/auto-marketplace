@@ -1849,9 +1849,16 @@ class MensajesTests(unittest.TestCase):
             self.assertEqual(self.m.encolar_autos(claves, cfg), 0)  # nunca dos veces al mismo chat
             self.assertNotIn("{", x["texto"])
             poner = self.m.personalizar
-            self.assertEqual(poner("¡Hola, {nombre}! {prenda}", "Ana Paz", "Vestido Zara · talla M · 039"), "¡Hola, Ana! Vestido Zara")
+            self.assertEqual(poner("¡Hola, {nombre}! {prenda}", "Ana Paz", "Vestido Zara"), "¡Hola, Ana! Vestido Zara")
             self.assertEqual(poner("¡Hola, {nombre}! {prenda}", "Usuario de Facebook", "Blusa"), "¡Hola! Blusa")
             self.assertEqual(poner("¡Hola, {nombre}!", "", "Blusa"), "¡Hola!")
+            n, t = self.m.nombre_prenda, "Vestido para mujer · talla M · 027"
+            self.assertEqual(n("Vestido para mujer Zara · talla M · 039"), "Vestido para mujer marca Zara")
+            self.assertEqual(n("Vestido Zara blanco"), "Vestido marca Zara blanco")
+            self.assertEqual(n(t, {"ficha": {"titulo": t}, "texto_foto": "GUESS@ U.S.A."}), "Vestido para mujer marca Guess")
+            self.assertEqual(n(t, {"ficha": {"titulo": t}, "consulta_mercado": "vestido zara"}), "Vestido para mujer marca Zara")
+            self.assertEqual(n(t, {"ficha": {"titulo": t}}), "Vestido para mujer")
+            self.assertEqual(n(t, {"ficha": {"titulo": "Vestido para mujer · talla S"}, "texto_foto": "ZARA"}), "Vestido para mujer")
 
     def test_guardar_respuesta_automatica(self):
         cfg = {}

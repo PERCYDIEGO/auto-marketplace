@@ -414,12 +414,32 @@ def guardar_auto(activa: bool, texto: str, catalogo: bool) -> dict:
     return auto_de(cfg)
 
 
-def personalizar(texto: str, comprador: str, titulo: str) -> str:
-    """Pone el primer nombre del comprador y la prenda (sin talla ni código). Sin nombre queda «¡Hola!»."""
+def nombre_prenda(titulo: str, prenda: dict | None = None) -> str:
+    """«Vestido para mujer marca Zara»: sin talla ni código. La marca sale del título o, si no la dice, de lo leído
+    en la foto y, si ahí no se leyó, de la anotada en la prenda. Si no hay ninguna, no se menciona."""
+    import mercado
+    import precios
+    nombre, p = titulo.split(" · ")[0].strip(), prenda or {}
+    if re.search(r"\bmarca\b", nombre, re.I):
+        return nombre
+    for patron, _, _ in precios.MARCAS:
+        if re.search(patron, nombre, re.I):
+            return re.sub(patron, r"marca \1", nombre, count=1, flags=re.I)
+    ficha = p.get("ficha") or {}
+    if (ficha.get("titulo") or "").strip().lower() != titulo.strip().lower():
+        return nombre  # solo se parece: su marca puede no ser la de esta prenda
+    leida = next((m.group(1) for patron, _, _ in precios.MARCAS
+                  if (m := re.search(patron, str(p.get("texto_foto") or ""), re.I))), "")
+    marca = leida or mercado.marca_de(p)
+    return f"{nombre} marca " + marca.title().replace("'S", "'s") if marca else nombre
+
+
+def personalizar(texto: str, comprador: str, prenda: str) -> str:
+    """Pone el primer nombre del comprador y la prenda (ver nombre_prenda). Sin nombre queda «¡Hola!»."""
     nombre = (comprador or "").split(" ")[0]
     if not nombre or _sin_tildes(comprador.lower()).startswith(("usuario", "comprador", "facebook")):
         nombre, texto = "", texto.replace(", {nombre}", "").replace(" {nombre}", "")
-    return texto.replace("{nombre}", nombre).replace("{prenda}", titulo.split(" · ")[0].strip())[:MAX_TEXTO]
+    return texto.replace("{nombre}", nombre).replace("{prenda}", prenda)[:MAX_TEXTO]
 
 
 def encolar_autos(claves: set[str], cfg: dict) -> int:
@@ -439,13 +459,14 @@ def encolar_autos(claves: set[str], cfg: dict) -> int:
         if any(m["yo"] for m in c["mensajes"]):
             continue  # ya lo estás atendiendo tú
         prendas = almacen.todas() if prendas is None else prendas
-        if prenda_de(c["titulo"], prendas) is None:
+        prenda = prenda_de(c["titulo"], prendas)
+        if prenda is None:
             continue
         with almacen.candado(CONVERSACIONES):  # se marca antes de encolar: si algo se corta, nunca sale dos veces
             todas = conversaciones()
             todas[k]["auto_en"] = _ahora()
             _guardar(CONVERSACIONES, todas)
-        encolar(k, personalizar(a["texto"], c.get("comprador") or "", c["titulo"]), auto=True, catalogo=a["catalogo"])
+        encolar(k, personalizar(a["texto"], c.get("comprador") or "", nombre_prenda(c["titulo"], prenda)), auto=True, catalogo=a["catalogo"])
         n += 1
     return n
 
@@ -543,7 +564,7 @@ def para_pagina(cfg: dict) -> dict:
             mensajes[-1]["fecha"] = fecha_de(mensajes[-1].get("cuando", ""), datetime.fromisoformat(c["leido_en"]))
         fecha = max([mensajes[-1]["fecha"] if mensajes else "", fecha_de_fila(c.get("hora", ""), c.get("visto_en") or ""),
                      *(x["creado"][:19] for x in envios if x["estado"] in ("pendiente", "enviando"))])
-        convs.append({"clave": k, "comprador": c.get("comprador", ""), "titulo": c.get("titulo", ""),
+        convs.append({"clave": k, "comprador": c.get("comprador", ""), "titulo": c.get("titulo", ""), "nombre_prenda": nombre_prenda(c.get("titulo", ""), p),
                       "vista": c.get("vista", ""), "hora": c.get("hora", ""), "fecha": fecha, "mensajes": mensajes,
                       "por_responder": por_responder(c), "sin_leer": sin_leer(c), "nuevo_en": c.get("nuevo_en") or "",
                       "visto_en": c.get("visto_en") or "", "foto": foto, "orden": int(c.get("orden") or 0),

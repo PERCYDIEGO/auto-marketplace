@@ -2,12 +2,14 @@
 
 // Franja «Instala ModaTexStore» bajo la cabecera: mismo comportamiento que la de ChambaTex.
 (() => {
-  const CLAVE = "am-instalar-visto", SEMANA = 7 * 864e5;
+  const CLAVE = "am-instalar-visto", YA = "am-instalada", ESPERA = 3000, SEMANA = 7 * 864e5;
   const pedida = new URLSearchParams(location.search).get("instalar") === "1";
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const instalada = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  let evento = null, cerrada = false, aplazada = false;
-  try { aplazada = Date.now() - Number(localStorage.getItem(CLAVE)) < SEMANA; } catch {}
+  let evento = null, cerrada = false, aplazada = false, yaTiene = false;
+  const anotar = () => { try { localStorage.setItem(YA, "1"); } catch {} };
+  if (instalada()) anotar();
+  try { yaTiene = !!localStorage.getItem(YA); aplazada = Date.now() - Number(localStorage.getItem(CLAVE)) < SEMANA; } catch {}
 
   const franja = document.createElement("aside");
   franja.className = "instalar";
@@ -22,8 +24,9 @@
   const cabecera = document.querySelector("body > header");
   if (cabecera) cabecera.after(franja); else document.body.prepend(franja);
 
-  const mostrar = () => {
-    if (cerrada || instalada() || (!pedida && (aplazada || (!evento && !ios)))) return;
+  // sinAviso: hay navegadores que no avisan que se puede instalar; igual se ofrece, con los pasos del menú.
+  const mostrar = (sinAviso = false) => {
+    if (cerrada || instalada() || (!pedida && (aplazada || (!evento && !ios && !(sinAviso && !yaTiene))))) return;
     franja.hidden = false;
   };
   const ocultar = () => { cerrada = true; franja.hidden = true; };
@@ -40,7 +43,7 @@
   };
 
   addEventListener("beforeinstallprompt", e => { e.preventDefault(); evento = e; mostrar(); });
-  addEventListener("appinstalled", ocultar);
+  addEventListener("appinstalled", () => { anotar(); ocultar(); });
   cerrar.onclick = aplazar;
   instalar.onclick = async () => {
     if (!evento) return mostrarPasos();
@@ -52,4 +55,5 @@
     } catch { mostrarPasos(); }
   };
   mostrar();
+  setTimeout(() => mostrar(true), ESPERA);
 })();
