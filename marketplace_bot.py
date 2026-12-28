@@ -680,8 +680,8 @@ class BotMarketplace:
 
     def _mias_con(self, fila: dict, texto: str) -> int:
         """Cuántos mensajes tuyos con ese texto hay en esa conversación (para confirmar que salió UNO más)."""
-        from mensajes import leer_etiquetas
-        return sum(1 for m in leer_etiquetas(self._etiquetas_chat(fila)) if m["yo"] and m["texto"] == texto)
+        from mensajes import _igual, leer_etiquetas
+        return sum(1 for m in leer_etiquetas(self._etiquetas_chat(fila)) if m["yo"] and _igual(m["texto"], texto))
 
     def enviar_en_chat(self, fila: dict, texto: str) -> None:
         """Escribe y envía en la ventanita ya abierta de esa conversación.
@@ -711,6 +711,38 @@ class BotMarketplace:
             while time.time() < fin:
                 time.sleep(1)
                 if self._mias_con(fila, texto) > antes:
+                    return
+        except (PlaywrightError, PlaywrightTimeout) as exc:
+            print(f"   [detalle] {exc}")
+        raise ErrorSinConfirmar(antes)
+
+    def adjuntar_en_chat(self, fila: dict, ruta: Path) -> None:
+        """Adjunta un archivo y lo envía en la ventanita ya abierta de esa conversación.
+        Lanza ErrorMarketplace si no se adjuntó y ErrorSinConfirmar si se pulsó Enter y no apareció en el chat."""
+        from mensajes import leer_etiquetas
+
+        def mias() -> int:
+            return sum(1 for m in leer_etiquetas(self._etiquetas_chat(fila)) if m["yo"])
+
+        caja, campo = self._caja_chat(fila), self.page.locator('input[type="file"]')
+        # Con más de una ventanita abierta no se sabe de quién es el campo: mejor no adjuntar.
+        if caja is None or campo.count() != 1:
+            raise ErrorMarketplace("No encontré dónde adjuntar el catálogo en esa conversación.")
+        try:
+            antes = mias()
+            campo.set_input_files(str(ruta))
+            self.page.get_by_role("listitem", name=ruta.name).first.wait_for(timeout=20000)
+            _pausa(3, 5)  # Facebook termina de subir el archivo
+            caja.click()
+        except (PlaywrightError, PlaywrightTimeout) as exc:
+            print(f"   [detalle] {exc}")
+            raise ErrorMarketplace("Facebook no dejó adjuntar el catálogo.") from exc
+        try:
+            self.page.keyboard.press("Enter")
+            fin = time.time() + 40
+            while time.time() < fin:
+                time.sleep(1)
+                if mias() > antes:
                     return
         except (PlaywrightError, PlaywrightTimeout) as exc:
             print(f"   [detalle] {exc}")

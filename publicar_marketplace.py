@@ -280,6 +280,34 @@ def reparar_trabadas() -> None:
             log(f"Reparada: «{p['ficha'].get('titulo', '')}» estaba trabada en «publicando»; vuelve a la cola.")
 
 
+def _catalogo_hoy() -> Path | None:
+    """El catálogo PDF recién hecho, listo para adjuntar. None si no se pudo hacer (el mensaje sale igual)."""
+    import catalogo_pdf
+    try:
+        datos, _, nombre = catalogo_pdf.actual()
+        ruta = RAIZ / "logs" / nombre
+        ruta.write_bytes(datos)
+        return ruta
+    except Exception as exc:  # noqa: BLE001 - sin catálogo la respuesta con el WhatsApp sigue sirviendo
+        log(f"   ✗ No se pudo hacer el catálogo PDF: {exc}")
+        return None
+
+
+def _mandar_catalogo(bot, fila: dict, item_id: str, pdf: Path | None) -> None:
+    """Adjunta el catálogo tras el mensaje automático. Se intenta una vez; si falla, se avisa en la página."""
+    import mensajes as msj
+    try:
+        if pdf is None:
+            raise ErrorMarketplace("No se pudo preparar el PDF.")
+        bot.adjuntar_en_chat(fila, pdf)
+        log(f"   ✓ Catálogo PDF enviado a {fila['comprador']}.")
+    except ErrorMarketplace as exc:
+        # veces_antes=None: que la relectura del chat no borre el aviso (el texto sí salió).
+        msj.marcar(item_id, "sin_confirmar", "El mensaje sí salió, pero el catálogo PDF no se confirmó. "
+                   "Mira la conversación en Marketplace.", veces_antes=None)
+        log(f"   ✗ Catálogo a {fila['comprador']}: {exc}")
+
+
 def revisar_mensajes(max_abrir: int = 8) -> int:
     """Lee la bandeja de VENTA de Marketplace (solo conversaciones de tus prendas) con Chrome oculto,
     guarda los mensajes nuevos y envía las respuestas que escribiste en la página /mensajes.
@@ -330,6 +358,10 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                 msj.confirmar_por_lectura(k)
                 bot.cerrar_chats()
                 time.sleep(random.uniform(1.5, 3))
+            autos = msj.encolar_autos(claves - repetidas, almacen.config())
+            if autos:
+                log(f"Respuesta automática para {autos} conversación(es) nueva(s).")
+            pdf = _catalogo_hoy() if any(x.get("catalogo") for x in msj.pendientes()) else None
             for f in filas:
                 k = msj.clave(f["comprador"], f["titulo"])
                 if not f["titulo"] or not msj.pendientes(k):
@@ -360,6 +392,8 @@ def revisar_mensajes(max_abrir: int = 8) -> int:
                         msj.marcar(x["id"], "enviado")
                         enviados += 1
                         log(f"   ✓ Respuesta enviada a {f['comprador']}.")
+                        if x.get("catalogo"):
+                            _mandar_catalogo(bot, f, x["id"], pdf)
                     except ErrorSinConfirmar:
                         msj.marcar(x["id"], "sin_confirmar", msj.SIN_CONFIRMAR)
                         log(f"   ? {f['comprador']}: Facebook no confirmó el envío.")

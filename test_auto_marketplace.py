@@ -1819,6 +1819,109 @@ class MensajesTests(unittest.TestCase):
         c["mensajes"].append({"yo": False, "de": "Ana", "texto": "gracias", "cuando": ""})
         self.assertIn("vendió", self.m.sugerir(c, {"estado": "vendido", "ficha": {}}, cfg))
 
+    def _chat(self, quien, mensajes, titulo="Vestido"):
+        """Chat guardado con mensajes [(de, texto, fecha)]."""
+        k, _ = self.m.actualizar_fila({"comprador": quien, "titulo": titulo, "vista": "", "hora": ""})
+        todas = self.m.conversaciones()
+        todas[k]["mensajes"] = [{"yo": d == "Tú", "de": d, "texto": t, "cuando": "", "fecha": f} for d, t, f in mensajes]
+        almacen.escribir_json(self.m.CONVERSACIONES, todas)
+        return k
+
+    def test_respuesta_automatica_solo_a_mensajes_nuevos_y_una_vez(self):
+        cfg = {"vendedor": {"whatsapp": "924 426 606"},
+               "respuesta_auto": {"activa": True, "texto": "Escríbenos", "catalogo": True, "desde": "2026-12-28T10:00:30"}}
+        nueva = self._chat("Ana", [("Ana", "¿Talla?", "2026-12-28T10:00:00")])
+        self._chat("Vieja", [("Vieja", "Hola", "2026-12-28T09:59:00")])
+        self._chat("SinFecha", [("SinFecha", "Hola", "")])
+        self._chat("Respondida", [("Respondida", "Hola", "2026-12-28T10:05:00"), ("Tú", "Sí", "2026-12-28T10:06:00")])
+        self._chat("ConNumero", [("Tú", "924426606", "2026-12-28T10:05:00"), ("ConNumero", "Gracias", "2026-12-28T10:06:00")])
+        self._chat("Otra", [("Otra", "Hola", "2026-12-28T10:05:00")], titulo="Dermaroller")
+        manual = self._chat("Manual", [("Manual", "Hola", "2026-12-28T10:05:00")])
+        self.m.encolar(manual, "Ya te atiendo")
+        claves = set(self.m.conversaciones())
+        with mock.patch.object(almacen, "todas", return_value=[{"ficha": {"titulo": "Vestido"}}]):
+            self.assertEqual(self.m.encolar_autos(claves, {**cfg, "respuesta_auto": {"activa": False}}), 0)
+            self.assertEqual(self.m.encolar_autos(claves - {nueva}, cfg), 0)  # no se vio en esta revisión
+            self.assertEqual(self.m.encolar_autos(claves, cfg), 1)
+            x = next(x for x in self.m.salida() if x.get("auto"))
+            self.assertEqual((x["clave"], x["texto"], x["catalogo"]), (nueva, "Escríbenos", True))
+            self.m.marcar(x["id"], "enviado")
+            self.assertEqual(self.m.encolar_autos(claves, cfg), 0)  # nunca dos veces al mismo chat
+
+    def test_guardar_respuesta_automatica(self):
+        cfg = {}
+        with mock.patch.object(almacen, "guardar_config", side_effect=lambda f: (f(cfg), cfg)[1]):
+            for malo in ("  ", "a" * (self.m.MAX_TEXTO + 1)):
+                with self.assertRaises(ValueError):
+                    self.m.guardar_auto(True, malo, True)
+            desde = self.m.guardar_auto(True, "Uno\r\nDos", True)["desde"]
+            self.assertEqual(cfg["respuesta_auto"]["texto"], "Uno\nDos")
+            cfg["respuesta_auto"]["desde"] = "2026-01-01T00:00:00"
+            self.assertEqual(self.m.guardar_auto(True, "Tres", False)["desde"], "2026-01-01T00:00:00")  # editar no la reinicia
+            k = self._chat("Ana", [("Ana", "Hola", "")])
+            self.m.encolar(k, "Tres", auto=True); self.m.encolar(k, "A mano")
+            self.assertFalse(self.m.guardar_auto(False, "Tres", False)["activa"])
+            self.assertEqual([x["texto"] for x in self.m.salida()], ["A mano"])  # al apagarla no sale lo que esperaba
+            self.assertGreaterEqual(self.m.guardar_auto(True, "Tres", False)["desde"], desde)  # vuelve a contar desde ahora
+
+    def test_respuesta_automatica_manda_texto_y_catalogo(self):
+        import publicar_marketplace as pub
+        hora = almacen.ya()
+        cfg = {"respuesta_auto": {"activa": True, "texto": "Escríbenos\nal WhatsApp", "catalogo": True,
+                                  "desde": (hora - timedelta(minutes=5)).isoformat()}}
+        fila = {"comprador": "Ana", "titulo": "Vestido", "vista": "Hola", "hora": "Hoy"}
+        for falla in (False, True):
+            for r in (self.m.CONVERSACIONES, self.m.SALIDA):
+                r.unlink(missing_ok=True)
+            bot = mock.MagicMock(); bot.__enter__.return_value = bot
+            bot.bandeja.return_value = [dict(fila)]
+            bot.abrir_chat.return_value = bot.etiquetas_abiertas.return_value = [self.etiqueta("Ana", "Hola", f"{hora:%H:%M}")]
+            bot.adjuntar_en_chat.side_effect = pub.ErrorMarketplace("no") if falla else None
+            with mock.patch.object(pub, "BotMarketplace", return_value=bot), mock.patch.object(pub, "estado"), \
+                    mock.patch.object(pub, "log"), mock.patch.object(pub.time, "sleep"), \
+                    mock.patch.object(pub.almacen, "config", return_value=cfg), \
+                    mock.patch.object(pub.almacen, "todas", return_value=[{"ficha": {"titulo": "Vestido"}}]), \
+                    mock.patch.object(pub, "_catalogo_hoy", return_value=Path("catalogo.pdf")):
+                pub.revisar_mensajes()
+                pub.revisar_mensajes()
+            bot.enviar_en_chat.assert_called_once_with(mock.ANY, "Escríbenos\nal WhatsApp")
+            bot.adjuntar_en_chat.assert_called_once()
+            self.assertEqual(self.m.salida()[0]["estado"], "sin_confirmar" if falla else "enviado")
+
+    def test_adjuntar_confirma_que_el_archivo_salio(self):
+        import marketplace_bot as mb
+        bot = mb.BotMarketplace.__new__(mb.BotMarketplace)
+        bot.page = mock.MagicMock()
+        uno, dos = [self.etiqueta("Tú", "Hola", "10:00")], [self.etiqueta("Tú", "Hola", "10:00"), self.etiqueta("Tú", "Un archivo adjunto", "10:01")]
+        reloj = iter(range(0, 1000, 10))
+        with mock.patch.object(bot, "_caja_chat", return_value=mock.MagicMock()), mock.patch.object(mb, "_pausa"), \
+                mock.patch.object(mb.time, "sleep"), mock.patch.object(mb.time, "time", side_effect=lambda: next(reloj)):
+            campo = bot.page.locator.return_value
+            campo.count.return_value = 1
+            with mock.patch.object(bot, "_etiquetas_chat", side_effect=[uno, uno, dos]):
+                bot.adjuntar_en_chat({}, Path("c.pdf"))
+            with mock.patch.object(bot, "_etiquetas_chat", return_value=uno), self.assertRaises(mb.ErrorSinConfirmar):
+                bot.adjuntar_en_chat({}, Path("c.pdf"))
+            campo.count.return_value = 2  # dos ventanitas: no se adivina
+            campo.set_input_files.reset_mock()
+            with self.assertRaises(mb.ErrorMarketplace):
+                bot.adjuntar_en_chat({}, Path("c.pdf"))
+            campo.set_input_files.assert_not_called()
+
+    def test_igual_ignora_saltos_y_emojis(self):
+        self.assertTrue(self.m._igual("¡Hola! 👋\nWhatsApp: 924", "¡Hola! WhatsApp: 924"))
+        self.assertFalse(self.m._igual("S/ 80", "S/ 90"))
+
+    def test_trabajador_revisa_solo_si_esta_prendida(self):
+        import publicar_marketplace as pub
+        import trabajador
+        for activa, ocupado, veces in ((True, None, 1), (False, None, 0), (True, {"modo": "publicar"}, 0)):
+            with mock.patch.object(almacen, "config", return_value={"respuesta_auto": {"activa": activa}}), \
+                    mock.patch.object(self.m, "toca_revisar", return_value=True), mock.patch.object(trabajador.time, "sleep"), \
+                    mock.patch.object(pub, "corriendo", return_value=ocupado), mock.patch.object(trabajador, "lanzar") as lanzar:
+                trabajador.respuesta_automatica()
+            self.assertEqual(lanzar.call_count, veces)
+
     def test_rapidas_solo_con_datos(self):
         r = [x["t"] for x in self.m.rapidas(None, {})]
         self.assertEqual(r, ["Sí, disponible", "Gracias"])

@@ -181,3 +181,14 @@ def generar(prendas, marca, contacto="") -> tuple[bytes, int]:
         paginas[0].save(pdf, "PDF", save_all=True, append_images=paginas[1:],
                         resolution=150, quality=88, title=f"Catálogo {marca}", author=marca)
         return pdf.getvalue(), omitidas
+
+
+def actual(ids: set[str] | None = None) -> tuple[bytes, int, str]:
+    """El catálogo de hoy con la marca y el WhatsApp de Ajustes: (pdf, prendas sin foto, nombre del archivo)."""
+    prendas = [d for d in almacen.todas() if catalogo.vendible(d) and (ids is None or d["id"] in ids)]
+    cfg = almacen.config()
+    marca = str(cfg.get("marca") or "").strip()
+    whatsapp = str((cfg.get("vendedor") or {}).get("whatsapp") or "").strip()
+    pdf, omitidas = generar(prendas, marca, f"WhatsApp {whatsapp}" if whatsapp else "")
+    marca_archivo = re.sub(r"[^a-z0-9]", "", marca.lower())
+    return pdf, omitidas, f"catalogo-{marca_archivo}.pdf" if marca_archivo else "catalogo.pdf"

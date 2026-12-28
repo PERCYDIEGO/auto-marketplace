@@ -665,19 +665,12 @@ def api_catalogo():
 def api_catalogo_pdf():
     seleccion = request.args.get("ids")
     ids = {pid.strip() for pid in seleccion.split(",")} if seleccion is not None else None
-    prendas = [d for d in almacen.todas() if catalogo.vendible(d) and (ids is None or d["id"] in ids)]
-    cfg = almacen.config()
-    marca = str(cfg.get("marca") or "").strip()
-    whatsapp = str((cfg.get("vendedor") or {}).get("whatsapp") or "").strip()
-    contacto = f"WhatsApp {whatsapp}" if whatsapp else ""
     try:
-        pdf, omitidas = catalogo_pdf.generar(prendas, marca, contacto)
+        pdf, omitidas, nombre = catalogo_pdf.actual(ids)
     except ValueError as e:
         resp, codigo = _error(str(e), 422)
         resp.headers["Cache-Control"] = "no-store"
         return resp, codigo
-    marca_archivo = re.sub(r"[^a-z0-9]", "", marca.lower())
-    nombre = f"catalogo-{marca_archivo}.pdf" if marca_archivo else "catalogo.pdf"
     resp = send_file(BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=nombre)
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Omitidas"] = str(omitidas)
@@ -1199,6 +1192,18 @@ def api_mensajes():
     msj.reparar_atascados(bool(corriendo()))
     datos = msj.para_pagina(almacen.config())
     return jsonify({"ok": True, **datos, "publicador": corriendo(), "cada_minutos": msj.CADA_MINUTOS})
+
+
+@app.post("/api/mensajes/auto")
+def api_mensajes_auto():
+    """Guarda (y prende o apaga) la respuesta automática a los compradores."""
+    import mensajes as msj
+    cuerpo = request.get_json(silent=True) or {}
+    try:
+        auto = msj.guardar_auto(cuerpo.get("activa") is True, str(cuerpo.get("texto") or ""), cuerpo.get("catalogo") is True)
+    except ValueError as exc:
+        return _error(str(exc))
+    return jsonify({"ok": True, "auto": auto})
 
 
 @app.get("/api/mensajes/resumen")

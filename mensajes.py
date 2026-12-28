@@ -3,7 +3,8 @@
 Facebook no tiene API para el Messenger de una cuenta personal, así que el bot (con Chrome oculto)
 abre la bandeja de VENTA de Marketplace (solo conversaciones de tus prendas, nunca tus chats
 personales), lee cada conversación y envía las respuestas que TÚ escribiste en la página.
-Nada se envía solo: cada respuesta sale de un «Enviar» tuyo, una sola vez.
+Solo sale lo que TÚ escribiste: con «Enviar», o el mensaje de la respuesta automática si la activaste
+(una vez por conversación y solo a mensajes que llegan después de activarla).
 
 Archivos (carpeta mensajes/, fuera de git):
   conversaciones.json  {clave: {comprador, titulo, vista, hora, mensajes: [...], leido_en, ...}}
@@ -35,6 +36,11 @@ ESTADO = CARPETA / "estado.json"
 CADA_MINUTOS = 10          # revisión automática mientras la página Mensajes está abierta
 VENCE_HORAS = 12           # una respuesta que no se pudo enviar en 12 h ya no se envía (quedó vieja)
 MAX_TEXTO = 1000
+TEXTO_AUTO = ("¡Hola! Gracias por escribir a ModaTexStore.\n"
+              "Atendemos solo por WhatsApp: 924426606. Escríbenos ahí y te confirmamos disponibilidad, talla y envío.\n"
+              "Te dejamos nuestro catálogo actualizado en PDF.\n"
+              "También te esperamos en nuestro live de TikTok, todos los días desde las 6 pm: "
+              "https://www.tiktok.com/@modatex_store")
 if not almacen.nube.activa():  # en la nube los .json van a Supabase (en Vercel el disco es de solo lectura)
     CARPETA.mkdir(exist_ok=True)
 
@@ -242,7 +248,7 @@ def sin_leer(c: dict) -> bool:
 
 
 # ------------------------------------------------------------------ cola de envío
-def encolar(k: str, texto: str) -> dict:
+def encolar(k: str, texto: str, **extra) -> dict:
     texto = re.sub(r"[ \t]+", " ", (texto or "").strip())[:MAX_TEXTO]
     if not texto:
         raise ValueError("Escribe la respuesta.")
@@ -250,7 +256,7 @@ def encolar(k: str, texto: str) -> dict:
     if c is None:
         raise ValueError("No encuentro esa conversación.")
     item = {"id": uuid.uuid4().hex[:10], "clave": k, "texto": texto, "estado": "pendiente", "creado": _ahora(), "detalle": "",
-            "mios": sum(1 for m in c["mensajes"] if m["yo"]) if c.get("mensajes") else None}
+            "mios": sum(1 for m in c["mensajes"] if m["yo"]) if c.get("mensajes") else None, **extra}
     with almacen.candado(SALIDA):
         cola = salida()
         # La misma respuesta dos veces seguidas (doble toque, Ctrl+Enter repetido) se encola una sola vez.
@@ -284,7 +290,8 @@ def descartar(item_id: str) -> bool:
 
 
 def _igual(a: str, b: str) -> bool:
-    return " ".join(a.split()) == " ".join(b.split())
+    """Mismas letras y números: Facebook cambia los saltos de línea y los emojis al mostrar el mensaje."""
+    return re.sub(r"\W", "", a) == re.sub(r"\W", "", b)
 
 
 def _veces(k: str, texto: str) -> int:
@@ -375,6 +382,61 @@ def toca_enviar() -> bool:
     empezo = e.get("empezo") or ""
     limite = (almacen.ya() - timedelta(minutes=CADA_MINUTOS)).isoformat(timespec="seconds")
     return empezo < limite or any(x["creado"] >= empezo for x in cola)
+
+
+# ------------------------------------------------------------------ respuesta automática
+def auto_de(cfg: dict) -> dict:
+    a = cfg.get("respuesta_auto") or {}
+    return {"activa": bool(a.get("activa")), "texto": a.get("texto") or TEXTO_AUTO,
+            "catalogo": bool(a.get("catalogo", True)), "desde": a.get("desde") or ""}
+
+
+def guardar_auto(activa: bool, texto: str, catalogo: bool) -> dict:
+    texto = (texto or "").replace("\r\n", "\n").strip()
+    if not texto:
+        raise ValueError("Escribe el mensaje automático.")
+    if len(texto) > MAX_TEXTO:
+        raise ValueError(f"El mensaje automático puede tener hasta {MAX_TEXTO} letras.")
+
+    def cambio(c: dict) -> None:
+        antes = auto_de(c)
+        c["respuesta_auto"] = {"activa": activa, "texto": texto, "catalogo": catalogo,
+                               "desde": antes["desde"] if antes["activa"] and activa else _ahora()}
+    cfg = almacen.guardar_config(cambio)
+    if not activa:
+        for x in salida():
+            if x.get("auto"):
+                cancelar(x["id"])
+    return auto_de(cfg)
+
+
+def encolar_autos(claves: set[str], cfg: dict) -> int:
+    """Encola el mensaje automático en los chats de esas claves que lo necesitan: de una prenda nuestra, con un mensaje
+    del comprador posterior a la activación, sin respuesta, y UNA sola vez por conversación."""
+    a = auto_de(cfg)
+    if not a["activa"]:
+        return 0
+    ocupadas = {x["clave"] for x in salida() if x["estado"] in ("pendiente", "enviando", "sin_confirmar")}
+    whatsapp = re.sub(r"\D", "", (cfg.get("vendedor") or {}).get("whatsapp") or "")
+    prendas, n = None, 0
+    for k, c in conversaciones().items():
+        if k not in claves or k in ocupadas or c.get("auto_en") or not por_responder(c):
+            continue
+        # Sin fecha no se sabe si es nuevo: no se arriesga a escribirle a un chat viejo.
+        if not a["desde"] or (c["mensajes"][-1].get("fecha") or "")[:16] < a["desde"][:16]:
+            continue
+        if whatsapp and any(m["yo"] and whatsapp in re.sub(r"\D", "", m["texto"]) for m in c["mensajes"]):
+            continue  # ya le diste el número a mano
+        prendas = almacen.todas() if prendas is None else prendas
+        if prenda_de(c["titulo"], prendas) is None:
+            continue
+        with almacen.candado(CONVERSACIONES):  # se marca antes de encolar: si algo se corta, nunca sale dos veces
+            todas = conversaciones()
+            todas[k]["auto_en"] = _ahora()
+            _guardar(CONVERSACIONES, todas)
+        encolar(k, a["texto"], auto=True, catalogo=a["catalogo"])
+        n += 1
+    return n
 
 
 # ------------------------------------------------------------------ prenda y respuestas sugeridas
@@ -480,7 +542,7 @@ def para_pagina(cfg: dict) -> dict:
     # Como cualquier chat: el último mensaje más reciente arriba. Sin fecha conocida vale cuándo se vio, para no esconderlo.
     convs.sort(key=lambda x: x["orden"])
     convs.sort(key=lambda x: x["fecha"] or x["visto_en"], reverse=True)
-    return {"conversaciones": convs, "estado": estado(),
+    return {"conversaciones": convs, "estado": estado(), "auto": auto_de(cfg),
             "sin_leer": sum(1 for x in convs if x["sin_leer"]), "por_responder": sum(1 for x in convs if x["por_responder"])}
 
 
