@@ -988,6 +988,16 @@ class AutomaticoTests(unittest.TestCase):
                 if completa:
                     self.assertIn("prenda-29", texto)
 
+    def test_lista_de_publicaciones_reintenta_si_facebook_corta_la_carga(self):
+        import marketplace_bot as mb
+        bot = mb.BotMarketplace.__new__(mb.BotMarketplace)
+        corte = mb.PlaywrightError("net::ERR_ABORTED")
+        with mock.patch.object(mb, "_pausa"), mock.patch("builtins.print"):
+            with mock.patch.object(bot, "_leer_publicaciones", side_effect=[corte, "lista"], create=True):
+                self.assertEqual(bot.ya_publicadas(), "lista")
+            with mock.patch.object(bot, "_leer_publicaciones", side_effect=corte, create=True):
+                self.assertIsNone(bot.ya_publicadas())
+
     def test_no_sube_lo_que_ya_esta_en_marketplace(self):
         import publicar_marketplace as pm
         texto = "tus publicaciones casaca acolchada corta zara rosada para mujer · ta… s/ 100 activo"
@@ -1066,7 +1076,7 @@ class AutomaticoTests(unittest.TestCase):
         self.assertEqual(self.auto.importar_drive_nuevos(), 0)
 
 
-class CuentaFacebookTests(unittest.TestCase):
+class CuentaFacebookSeleccionTests(unittest.TestCase):
     def setUp(self):
         import monitor_sesion
         self.monitor = monitor_sesion
