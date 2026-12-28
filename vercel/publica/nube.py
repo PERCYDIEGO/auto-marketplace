@@ -12,10 +12,12 @@ trabajador.py en la PC. La PC avisa que está prendida en el documento `pc/estad
 
 from __future__ import annotations
 
+import copy
 import os
 import socket
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -100,22 +102,38 @@ def doc_leer(clave: str):
     return filas[0]["datos"] if filas else None
 
 
-def doc_listar(prefijo: str) -> list[tuple[str, object]]:
+_VISTOS: dict[str, tuple[str, object]] = {}  # clave -> (actualizado, datos) ya bajados por este proceso
+
+
+def _filas(params: dict) -> list[dict]:
     salida, desde, paso = [], 0, 1000
     while True:
-        r = _ok(_pedir("GET", "/rest/v1/documentos",
-                       params={"clave": f"like.{prefijo}*", "select": "clave,datos", "order": "clave.desc"},
-                       headers={"Range": f"{desde}-{desde + paso - 1}"}))
-        filas = r.json()
-        salida += [(f["clave"], f["datos"]) for f in filas]
+        filas = _ok(_pedir("GET", "/rest/v1/documentos", params={**params, "order": "clave.desc"},
+                           headers={"Range": f"{desde}-{desde + paso - 1}"})).json()
+        salida += filas
         if len(filas) < paso:
             return salida
         desde += paso
 
 
+def doc_listar(prefijo: str) -> list[tuple[str, object]]:
+    """Baja solo lo que cambió: el listado completo cada pocos segundos agotó la cuota de Supabase (28-12-2026)."""
+    filtro = {"clave": f"like.{prefijo}*"}
+    fechas = {f["clave"]: f["actualizado"] for f in _filas({**filtro, "select": "clave,actualizado"})}
+    faltan = [c for c, f in fechas.items() if _VISTOS.get(c, ("",))[0] != f]
+    if faltan:
+        # hasta 40 claves caben en la URL; si faltan más (primera vez) se baja el prefijo entero
+        cuales = {"clave": "in.(" + ",".join(f'"{c}"' for c in faltan) + ")"} if len(faltan) <= 40 else filtro
+        for f in _filas({**cuales, "select": "clave,datos,actualizado"}):
+            _VISTOS[f["clave"]] = (f["actualizado"], f["datos"])
+    # copia: quien llama modifica los datos; una clave borrada entre las dos consultas no se devuelve
+    return [(c, copy.deepcopy(_VISTOS[c][1])) for c in fechas if c in _VISTOS]
+
+
 def doc_guardar(clave: str, datos) -> None:
+    # con microsegundos: doc_listar distingue por esta fecha dos cambios hechos en el mismo segundo
     _ok(_pedir("POST", "/rest/v1/documentos",
-               json={"clave": clave, "datos": datos, "actualizado": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+               json={"clave": clave, "datos": datos, "actualizado": datetime.now(timezone.utc).isoformat()},
                headers={"Prefer": "resolution=merge-duplicates,return=minimal"}))
 
 
@@ -189,11 +207,19 @@ def tarea_marcar(tid: int, estado: str, detalle: str = "") -> bool:
 
 # ------------------------------------------------------------------ login del panel (Supabase Auth)
 def entrar(correo: str, clave: str) -> str | None:
-    """Correo verificado si la contraseña es correcta; None si no."""
+    """Correo verificado si la contraseña es correcta; None si no.
+
+    Un 402/429/5xx de Supabase NO es una contraseña incorrecta: se lanza ErrorNube
+    (con el código en .estado) para que la web no culpe a quien intenta entrar.
+    """
     r = _pedir("POST", "/auth/v1/token", params={"grant_type": "password"}, json={"email": correo, "password": clave},
                intentos=1)
-    if r.status_code != 200:
+    if r.status_code in (400, 401, 403, 422):
         return None
+    if r.status_code != 200:
+        exc = ErrorNube(f"Supabase {r.status_code}: {r.text[:200]}")
+        exc.estado = r.status_code
+        raise exc
     return ((r.json().get("user") or {}).get("email") or "").lower() or None
 
 
