@@ -65,7 +65,7 @@
     </div>
     <div class="ficha-fotos"{% if prenda.fotos|length > 1 %} tabindex="0" role="group" aria-label="Fotos de la prenda"{% endif %}>
       {% for foto in prenda.fotos %}
-      <img src="{{ url_for('foto_publica', pid=prenda.id, nombre=foto) }}" alt="{{ prenda.nombre }}, foto {{ loop.index }}" width="600" height="800"{% if not loop.first %} loading="lazy"{% endif %}>
+      <img src="{{ url_for('foto_publica', pid=prenda.id, nombre=foto) }}" alt="{{ prenda.nombre }}, foto {{ loop.index }}" width="600" height="800"{% if loop.first %} style="background: var(--gris) url('{{ url_for('foto_publica', pid=prenda.id, nombre=foto, mini=1) }}') center/contain no-repeat"{% else %} loading="lazy"{% endif %}>
       {% endfor %}
     </div>
   </section>

@@ -53,7 +53,7 @@ def miniatura(contenido: bytes) -> bytes:
         im = ImageOps.exif_transpose(im).convert("RGB")
         im.thumbnail((600, 800))
         salida = io.BytesIO()
-        im.save(salida, "WEBP", quality=78)
+        im.save(salida, "WEBP", quality=84)
         return salida.getvalue()
 
 

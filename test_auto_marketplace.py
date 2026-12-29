@@ -1233,8 +1233,12 @@ class TiendaPublicaTests(unittest.TestCase):
             self.assertEqual(Image.open(io.BytesIO(r.data)).size, (600, 800))
             bajar.reset_mock()
             self.assertEqual(self.c.get(f"/tienda/foto/{pid}/privada.jpg?mini=1").status_code, 404)
+            self.assertEqual(self.c.get(url + "&x=1").location, "https://fotos.example/foto.jpg")
             bajar.assert_not_called()
+            self.assertNotIn("Cookie", r.headers.get("Vary", ""))
             bajar.return_value = b"no es una foto"
+            self.assertEqual(self.c.get(url).location, "https://fotos.example/foto.jpg")
+            bajar.side_effect = self.app.nube.ErrorNube("sin red")
             self.assertEqual(self.c.get(url).location, "https://fotos.example/foto.jpg")
 
     def test_ficha_fotos_metadatos_y_errores(self):

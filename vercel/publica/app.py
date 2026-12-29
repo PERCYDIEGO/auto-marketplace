@@ -438,11 +438,14 @@ def _servir_foto(pid: str, nombre: str, ruta: Path, datos=None):
 
 
 def _miniatura(pid: str, nombre: str, ruta: Path) -> bytes | None:
-    """None si no hay foto o está dañada: se sirve entonces la original."""
-    contenido = ruta.read_bytes() if ruta.is_file() else nube.foto_bajar(pid, nombre) if nube.activa() else None
+    """None si no hay foto, está dañada o no se pudo bajar: se sirve entonces la original."""
     try:
+        if ruta.is_file():
+            contenido = ruta.read_bytes()
+        else:
+            contenido = nube.foto_bajar(pid, nombre, timeout=8, intentos=1) if nube.activa() else None
         return fotos_mod.miniatura(contenido) if contenido else None
-    except OSError:
+    except Exception:  # Pillow lanza de todo con archivos dañados
         return None
 
 
@@ -453,8 +456,9 @@ def foto_publica(pid: str, nombre: str):
         datos = _leer_prenda_publica(pid)
         if nombre not in (datos.get("fotos") or []):
             abort(404)
-        if request.args.get("mini") and fotos_mod.Image and (mini := _miniatura(pid, nombre, ruta)):
-            # Un día en la red de Vercel: Supabase entrega cada foto una vez, no en cada visita.
+        if request.query_string == b"mini=1" and fotos_mod.Image and (mini := _miniatura(pid, nombre, ruta)):
+            # Un día en la red de Vercel para no gastar tráfico de Supabase; una prenda retirada puede seguir ahí ese día.
+            # Solo la consulta exacta: con parámetros al azar se saltaría esa caché.
             return app.response_class(mini, mimetype="image/webp",
                                       headers={"Cache-Control": "public, max-age=3600, s-maxage=86400"})
         resp = _servir_foto(pid, nombre, ruta, datos)

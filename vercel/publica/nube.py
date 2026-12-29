@@ -166,8 +166,8 @@ def foto_subir(pid: str, nombre: str, contenido: bytes) -> None:
                headers={"Content-Type": tipo, "x-upsert": "true"}, timeout=60))
 
 
-def foto_bajar(pid: str, nombre: str) -> bytes | None:
-    r = _pedir("GET", f"/storage/v1/object/{BUCKET}/{_obj(pid, nombre)}", timeout=60)
+def foto_bajar(pid: str, nombre: str, *, timeout: int = 60, intentos: int = 3) -> bytes | None:
+    r = _pedir("GET", f"/storage/v1/object/{BUCKET}/{_obj(pid, nombre)}", timeout=timeout, intentos=intentos)
     if r.status_code in (400, 404):
         return None
     return _ok(r).content
