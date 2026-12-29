@@ -1123,7 +1123,7 @@ class AutomaticoTests(unittest.TestCase):
             c = app.app.test_client()
             for ruta in ("/ui/tema.js", "/ui/icon.svg", "/ui/instalar.js", "/ui/icon-192.png", "/ui/icon-512.png", "/manifest.json", "/service-worker.js",
                          "/ui/iconos.css", "/ui/fuentes/Phosphor.woff2", "/ui/fuentes/Phosphor-Fill.woff2",
-                         "/ui/tienda.css", "/ui/whatsapp.svg", "/ui/fuentes/Archivo.woff2"):
+                         "/ui/tienda.css", "/ui/tienda.js", "/ui/whatsapp.svg", "/ui/fuentes/Archivo.woff2"):
                 r = c.get(ruta)
                 self.assertEqual(r.status_code, 200, ruta)
                 self.assertEqual(r.headers["X-Frame-Options"], "DENY")
@@ -1295,6 +1295,14 @@ class TiendaPublicaTests(unittest.TestCase):
         self.assertIn("Pronto habrá prendas nuevas", html)
         self.assertNotIn('class="riel"', html)
         self.assertNotIn('class="grid"', html)
+
+    def test_perchero_muestra_hasta_diez_prendas(self):
+        self.items[:] = [self.prenda(n, f"Vestido {n}") for n in range(1, 13)]
+        html = self.c.get("/tienda").get_data(as_text=True)
+        self.assertEqual(html.count('class="cuelga'), 10)
+        self.assertEqual(html.count('class="cuelga act"'), 1)
+        self.assertEqual(html.count('class="carta"'), 12)
+        self.assertIn('src="/ui/tienda.js"', html)
 
     def test_nombre_de_una_palabra_lleva_color_y_sin_talla_se_pregunta(self):
         self.items[:] = [self.prenda(7, "Vestido para mujer · 071")]

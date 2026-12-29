@@ -76,7 +76,7 @@ LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg",
           "/ui/logo.svg", "/ui/icon-180.png", "/ui/icon-192.png", "/ui/icon-512.png",
           "/ui/instalar.js", "/ui/licares.svg", "/manifest.json", "/service-worker.js")
 # La tienda que ven los clientes: se abre sin cuenta.
-LIBRES += ("/ui/tienda.css", "/ui/whatsapp.svg", "/ui/fuentes/Archivo.woff2")
+LIBRES += ("/ui/tienda.css", "/ui/tienda.js", "/ui/whatsapp.svg", "/ui/fuentes/Archivo.woff2")
 PUBLICAS = {"/", "/tienda", "/prenda/<pid>", "/tienda/foto/<pid>/<nombre>"}
 RUTAS_VENDEDORA = {
     "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
