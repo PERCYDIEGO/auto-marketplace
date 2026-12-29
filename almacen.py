@@ -71,18 +71,10 @@ def aprobaciones(d: dict, ficha: dict | None = None) -> list[dict]:
         return []
     f = ficha or d.get("ficha") or {}
     huella = huella_ficha(f)
-    firma = ""
-    if d.get("estado") in ("borrador", "error", "en_cola", "publicando"):
-        from revision_precio import fuentes
-        firma = fuentes({**d, "ficha": f})["firma"]
-        if not firma:
-            return []
     salida = []
     vistos = set()
     for item in items:
         if not isinstance(item, dict) or item.get("huella") != huella:
-            continue
-        if firma and item.get("fuentes") != firma:
             continue
         if item.get("admin") is not True:
             continue

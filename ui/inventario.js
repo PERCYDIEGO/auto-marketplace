@@ -84,13 +84,15 @@ const pendiente = p => p.estado === "por_quitar" || (p.estado === "publicado" &&
 st.guardandoPrecio = new Set();
 st.borradores = {};  // lo que van escribiendo en las tarjetas «Por aprobar» (sobrevive al repintar)
 // El celular puede recargar la página sola: el filtro, la búsqueda y lo escrito se recuperan en esta pestaña.
-// No se guarda el tope (recargar con muchas fotos la volvería a tumbar) ni las confirmaciones de precio.
+// El tope queda en memoria para evitar recargar con demasiadas fotos. El estado del speech también es temporal.
 const MEMORIA = "modastore-" + location.pathname;
-const NO_GUARDAR = ["speechOcupado", "speechError", "confirmacion", "estimado"];
 function recordar() {
   if (!st.filtroElegido) return;
   const { filtro, revision, ordenar, q, valores, borradores } = st;
-  try { sessionStorage.setItem(MEMORIA, JSON.stringify({ filtro, revision, ordenar, q, valores, borradores }, (k, v) => NO_GUARDAR.includes(k) ? undefined : v)); } catch { /* sin almacenamiento: sigue en memoria */ }
+  try {
+    sessionStorage.setItem(MEMORIA, JSON.stringify({ filtro, revision, ordenar, q, valores, borradores },
+      (k, v) => k === "speechOcupado" || k === "speechError" ? undefined : v));
+  } catch { /* sin almacenamiento: sigue en memoria */ }
 }
 function recuperar() {
   try {
@@ -269,7 +271,7 @@ function detallePrecio(sug, precio, previsto, descuento, id) {
   return `Referencia ${soles(sug.referencia)} − ${descuento} %${previsto.redondeado ? `, redondeado a ${soles(previsto.precio)}` : ""}.`;
 }
 
-function avisosPrecio(precio, costo, sug, previsto, confirmacion = false) {
+function avisosPrecio(precio, costo, sug, previsto) {
   const avisos = [];
   const diferencia = costo === "" ? null : precio - Number(costo);
   if (precio > 0 && diferencia === 0) avisos.push("A este precio no ganas nada.");
@@ -278,7 +280,6 @@ function avisosPrecio(precio, costo, sug, previsto, confirmacion = false) {
   if (precioFueraRango(precio, sug)) {
     avisos.push(`¿Seguro? ${soles(precio)} es mucho ${precio < sug.min ? "menos" : "más"} de ${sug.fuente === "mercado" ? "lo que piden en Marketplace" : "lo que suele valer"} (${soles(sug.min)} a ${soles(sug.max)}).`);
   }
-  if (confirmacion) avisos.push("Toca el botón de aprobación otra vez para dejarlo así.");
   return { aviso: avisos.join(" "), ganancia: precio > 0 && diferencia > 0 ? `Ganas ${soles(diferencia)} por prenda.` : "" };
 }
 
@@ -287,7 +288,6 @@ function precioFueraRango(precio, sug) {
 }
 
 function textoAprobar(p, precio) {
-  if (!p.revision_precio?.firma) return "Primero busca anuncios";
   const verbo = p.aprobaciones ? "Confirmar" : "Aprobar";
   return precio > 0 ? `${verbo} a ${soles(precio)}` : verbo;
 }
@@ -318,9 +318,7 @@ function seccionPrecio(p, precio, b) {
     <p class="aviso-precio" id="ap-w-${id}" role="status"${avisos.aviso ? "" : " hidden"}>${esc(avisos.aviso)}</p>
     <p class="hint" data-ap-ganancia${avisos.ganancia ? "" : " hidden"}>${esc(avisos.ganancia)}</p>
     <p class="hint" role="status" id="ap-guardado-${id}"></p>
-    ${r.estimado || (sug.precio > 0 && sug.fuente === "estimado" && !sug.piso_aplicado) ? `<div class="aviso aviso-warn"><div><p>Precio calculado sin anuncios suficientes. Puede estar alto o bajo.</p>
-      <label class="precio-casilla"><input type="checkbox" id="ap-estimado-${id}" data-ap-estimado="${id}"${b.estimado === String(precio) ? " checked" : ""}> Revisé este precio y quiero usarlo</label>
-      <p class="hint" data-ap-revisar role="status"></p></div></div>` : ""}
+    ${r.estimado || (sug.precio > 0 && sug.fuente === "estimado" && !sug.piso_aplicado) ? `<div class="aviso aviso-warn"><div><p>Precio calculado sin anuncios suficientes. Puede estar alto o bajo.</p></div></div>` : ""}
     ${opinion.detalles}
   </section>`;
 }
@@ -422,7 +420,7 @@ function filaAprobar(p) {
       ${seccionPrecio(p, precio, b)}
       <div class="ap-cierre">
         <div class="ops ap-ops-principal">
-          ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${!p.revision_precio?.firma || st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
+          ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
           <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
           ${duplicado ? "" : `<p class="hint aprobacion-paso">Falta tu aprobación</p>`}
         </div>
@@ -645,10 +643,9 @@ async function cargar(manual = false, mantenerId = null) {
     if (!manual && document.activeElement?.matches?.("#lista input, #lista textarea")) return;
     if (firma === st.firma && !volvio && !manual) return; // nada cambió: no se repinta
     st.firma = firma;
-    for (const [id, b] of Object.entries(st.borradores)) {
+    for (const id of Object.keys(st.borradores)) {
       const p = st.prendas.find(x => x.id === id);
       if (!p || !(POR_APROBAR(p) || admiteSpeech(p))) delete st.borradores[id];
-      else if (b.estimado !== String(b.precio ?? (Number(p.ficha.precio) || ""))) delete b.estimado;
     }
     const mantener = mantenerId && st.prendas.find(p => p.id === mantenerId && POR_APROBAR(p));
     if (PUBLICAR_PAGE && mantener && st.revision !== "todas" && st.revision !== claseRevision(mantener)) st.revision = "todas";
@@ -736,7 +733,6 @@ $("lista").addEventListener("input", e => {
     const li = e.target.closest("li.aprobar"), b = st.borradores[li.dataset.id] ||= {};
     if (e.target.dataset.apCosto) b.costo = e.target.value;
     if (e.target.dataset.apDesc) b.descuento = e.target.value;
-    delete b.confirmacion;
     actualizarPrecioTarjeta(li);
   } else if (e.target.dataset.precio) actualizarVistaSpeech(e.target.closest("li"));
   if (e.target.dataset.speechCampo) {
@@ -747,7 +743,7 @@ $("lista").addEventListener("input", e => {
     if (guardar && !b.speechOcupado) guardar.disabled = false;
   }
 });
-function actualizarPrecioTarjeta(li, confirmar = false) {
+function actualizarPrecioTarjeta(li) {
   const id = li.dataset.id, p = st.prendas.find(x => x.id === id);
   const sug = p.sugerido || {}, b = st.borradores[id] || {};
   const campo = $(`ap-p-${id}`), desc = $(`ap-dc-${id}`), costo = $(`ap-costo-${id}`).value;
@@ -757,22 +753,15 @@ function actualizarPrecioTarjeta(li, confirmar = false) {
   if (b.descuento !== undefined) {
     campo.value = cambiaDescuento ? previsto.precio || "" : b.precio ?? (Number(p.ficha.precio) || "");
   }
-  const revisado = $(`ap-estimado-${id}`);
-  if (revisado && b.estimado !== campo.value) {
-    revisado.checked = false;
-    delete b.estimado;
-  }
-  if (revisado && !confirmar) li.querySelector("[data-ap-revisar]").textContent = "";
   const detalle = li.querySelector("[data-ap-calculo]");
   detalle.innerHTML = detallePrecio(sug, Number(campo.value), previsto, descuento, esc(id));
-  const avisos = avisosPrecio(Number(campo.value), costo, sug, previsto, confirmar);
+  const avisos = avisosPrecio(Number(campo.value), costo, sug, previsto);
   const aviso = $(`ap-w-${id}`), ganancia = li.querySelector("[data-ap-ganancia]");
   aviso.hidden = !avisos.aviso; aviso.textContent = avisos.aviso;
   ganancia.hidden = !avisos.ganancia; ganancia.textContent = avisos.ganancia;
   const btn = li.querySelector("[data-aprobar]");
   if (btn) btn.textContent = textoAprobar(p, Number(campo.value));
   actualizarVistaSpeech(li);
-  return avisos.aviso;
 }
 
 function bloquearPrecio(id, bloqueado) {
@@ -782,7 +771,7 @@ function bloquearPrecio(id, bloqueado) {
   const marca = $(`ap-marca-${id}`);
   if (marca) marca.setAttribute("aria-disabled", String(bloqueado));
   const btn = li.querySelector("[data-aprobar]");
-  if (btn) btn.disabled = bloqueado || !st.prendas.find(p => p.id === id)?.revision_precio?.firma;
+  if (btn) btn.disabled = bloqueado;
 }
 
 async function guardarCampoPrecio(inp, accion) {
@@ -828,13 +817,8 @@ async function guardarCampoPrecio(inp, accion) {
   }
 }
 $("lista").addEventListener("change", e => {
-  const { apDesc, apCosto, apMarca, apEstimado } = e.target.dataset;
+  const { apDesc, apCosto, apMarca } = e.target.dataset;
   if (apDesc || apCosto || apMarca) return guardarCampoPrecio(e.target, apDesc ? "descuento" : apCosto ? "costo" : "marca");
-  if (apEstimado) {
-    const b = st.borradores[apEstimado] ||= {};
-    b.estimado = e.target.checked ? $(`ap-p-${apEstimado}`).value : undefined;
-    e.target.closest("li").querySelector("[data-ap-revisar]").textContent = "";
-  }
 });
 $("lista").addEventListener("keydown", e => {
   if ((e.target.dataset.apDesc || e.target.dataset.apCosto) && e.key === "Enter") {
@@ -937,35 +921,21 @@ function enfocarTarjeta(id) {
 async function aprobar(id, btn) {
   const p = st.prendas.find(x => x.id === id);
   if (!p || p.posible_duplicado || st.guardandoPrecio.has(id)) return;
-  const b = st.borradores[id] ||= {};
+  const b = st.borradores[id] || {};
   if (b.descuento !== undefined) return guardarCampoPrecio($(`ap-dc-${id}`), "descuento");
   if (b.costo !== undefined) return guardarCampoPrecio($(`ap-costo-${id}`), "costo");
   const dispositivo = dispositivoId();
   if (!dispositivo) { toast("Habilita el almacenamiento de este navegador para registrar la aprobación.", "warning"); return; }
-  const firma = p.revision_precio?.firma;
-  if (!firma) { toast("Busca anuncios vigentes antes de aprobar.", "warning"); return; }
   const val = k => document.querySelector(`[data-ap="${k}"][data-id="${id}"]`)?.value ?? "";
   const titulo = val("titulo").trim(), precio = val("precio").trim();
   if (!titulo) { toast("Escribe el título: qué prenda es, marca y talla.", "warning"); document.querySelector(`[data-ap="titulo"][data-id="${id}"]`).focus(); return; }
   if (!/^\d+$/.test(precio) || +precio < 1 || +precio > 99999) { toast("Escribe el precio en soles, sin decimales, entre 1 y 99 999.", "warning"); document.querySelector(`[data-ap="precio"][data-id="${id}"]`).focus(); return; }
-  const li = btn.closest("li"), revisado = $(`ap-estimado-${id}`);
-  if (revisado && !revisado.checked) {
-    li.querySelector("[data-ap-revisar]").textContent = "Marca la casilla para aprobar este precio.";
-    revisado.focus();
-    return;
-  }
-  const costo = $(`ap-costo-${id}`).value, clave = `${precio}:${costo}`;
-  if ((precioFueraRango(+precio, p.sugerido || {}) || (costo !== "" && +precio <= +costo)) && b.confirmacion !== clave) {
-    b.confirmacion = clave;
-    actualizarPrecioTarjeta(li, true);
-    return;
-  }
   const siguiente = btn.closest("li")?.nextElementSibling?.dataset.id;
   ocupado(btn, true);
   try {
-    const speech = st.borradores[id]?.speech;
-    const { prenda } = await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion"), dispositivo_id: dispositivo, fuentes: firma,
-      ...(speech ? { speech } : {}) });
+    const { speech } = b;
+    const { prenda } = await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion"),
+      dispositivo_id: dispositivo, fuentes: p.revision_precio?.firma || "", ...(speech ? { speech } : {}) });
     delete st.borradores[id];
     const hora = new Date().getHours(), fuera = hora < 8 || hora >= 21;
     toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Falta la aprobación del admin.`

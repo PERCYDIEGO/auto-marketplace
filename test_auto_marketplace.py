@@ -218,7 +218,6 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.c.post(url, json={"accion": "aprobar", "titulo": "Vestido", "precio": 9.5}).status_code, 400)
         base = {"accion": "aprobar", "titulo": "Vestido Guess negro", "precio": "120",
                 "descripcion": "Vestido Guess negro nuevo. Precio: S/ 120"}
-        self.assertEqual(self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"}).status_code, 409)
         import mercado
         from revision_precio import debatir, fuentes
 
@@ -243,14 +242,15 @@ class ApiTests(unittest.TestCase):
             informe = debatir(d, rev)
         self.assertEqual(informe["recomendado"], 120)
         self.assertEqual(len(informe["opiniones"]), 3)
-        self.assertEqual(self.c.post(url, json={**base, "fuentes": "viejas", "dispositivo_id": "celular-uno-123"}).status_code, 409)
-        r = self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"})
+        r = self.c.post(url, json={**base, "fuentes": "viejas", "dispositivo_id": "celular-uno-123"})
+        self.assertEqual(r.status_code, 200, r.get_json())
         p = r.get_json()["prenda"]
-        self.assertEqual(r.status_code, 200)
         self.assertEqual(p["estado"], "en_cola")
         self.assertEqual(p["aprobaciones"], 1)
         self.assertTrue(p["puede_publicar"])
-        self.assertTrue(almacen.leer(pid)["aprobaciones"][0].get("admin"))
+        aprobacion = almacen.leer(pid)["aprobaciones"][0]
+        self.assertTrue(aprobacion["admin"])
+        self.assertEqual(aprobacion["fuentes"], rev["firma"])
         self.assertEqual(self.c.post(url, json={**base, "dispositivo_id": "celular-uno-123"}).status_code, 409)
         p = self.c.post(url, json={"accion": "desaprobar"}).get_json()["prenda"]
         self.assertEqual(p["estado"], "borrador")
@@ -258,6 +258,71 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(p["estado"], "descartado")
         p = self.c.post(url, json={"accion": "deshacer"}).get_json()["prenda"]
         self.assertEqual(p["estado"], "borrador")
+
+    def test_aprobar_sin_busqueda_o_con_busqueda_vencida(self):
+        import mercado
+        from revision_precio import fuentes
+
+        vencida = (datetime.now() - timedelta(days=mercado.VIGENCIA_DIAS + 1)).isoformat()
+        for fecha in (None, vencida):
+            with self.subTest(fecha=fecha):
+                f = ficha.generar("vestido negro talla M a 100 soles")
+                d = almacen.crear("Vestido negro", f, [("01.jpg", _jpeg())])
+                pid = d["id"]
+                if fecha:
+                    d = almacen.actualizar(pid, lambda x: x.update(mercado={
+                        "consulta": mercado.consulta_de(x), "fecha": fecha, "muestras": [],
+                    }))
+                self.assertFalse(fuentes(d)["firma"])
+                r = self.c.post(f"/api/inventario/{pid}", json={
+                    "accion": "aprobar", "precio": 100, "dispositivo_id": "celular-uno",
+                })
+                self.assertEqual(r.status_code, 200, r.get_json())
+                self.assertTrue(r.get_json()["prenda"]["puede_publicar"])
+
+    def test_aprobacion_sigue_valida_si_cambia_o_vence_la_busqueda(self):
+        import mercado
+        from revision_precio import fuentes
+
+        f = ficha.generar("vestido negro talla M a 100 soles")
+        pid = almacen.crear("Vestido negro", f, [("01.jpg", _jpeg())])["id"]
+        ahora = datetime.now()
+        d = almacen.actualizar(pid, lambda x: x.update(mercado={
+            "consulta": mercado.consulta_de(x), "fecha": (ahora - timedelta(days=1)).isoformat(), "muestras": [],
+        }))
+        firma = fuentes(d)["firma"]
+        self.assertTrue(firma)
+        r = self.c.post(f"/api/inventario/{pid}", json={
+            "accion": "aprobar", "precio": 100, "dispositivo_id": "celular-uno", "fuentes": firma,
+        })
+        self.assertEqual(r.status_code, 200, r.get_json())
+
+        for dias, vigente in ((0, True), (mercado.VIGENCIA_DIAS + 1, False)):
+            with self.subTest(vigente=vigente):
+                fecha = (ahora - timedelta(days=dias)).isoformat()
+                d = almacen.actualizar(pid, lambda x: x["mercado"].update(fecha=fecha))
+                rev = fuentes(d)
+                self.assertEqual(rev["vigente"], vigente)
+                self.assertNotEqual(rev["firma"], firma)
+                self.assertTrue(almacen.puede_publicar(d))
+                self.assertEqual(d["aprobaciones"][0]["fuentes"], firma)
+
+    def test_publicar_requiere_aprobacion_de_la_ficha_actual(self):
+        from publicar_marketplace import publicacion_habilitada
+
+        f = ficha.generar("vestido negro talla M a 100 soles")
+        d = almacen.crear("Vestido negro", f, [("01.jpg", _jpeg())])
+        self.assertFalse(publicacion_habilitada(d))
+        pid = d["id"]
+        r = self.c.post(f"/api/inventario/{pid}", json={
+            "accion": "aprobar", "precio": 100, "dispositivo_id": "celular-uno",
+        })
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = almacen.leer(pid)
+        self.assertTrue(publicacion_habilitada(d))
+        for campo, valor in (("titulo", "Vestido negro largo"), ("precio", 110)):
+            with self.subTest(campo=campo):
+                self.assertFalse(publicacion_habilitada({**d, "ficha": {**d["ficha"], campo: valor}}))
 
     def test_texto_de_la_foto_completa_lo_que_la_ia_no_sabe(self):
         import importar_drive as i
@@ -284,7 +349,6 @@ class ApiTests(unittest.TestCase):
         estimado_reglas = fuentes(d)
         self.assertTrue(estimado_reglas["firma"])
         self.assertTrue(estimado_reglas["estimado"])
-        self.assertEqual(self.c.post(inventario, json=aprobado).status_code, 409)
         self.assertEqual(self.c.post(venta, json={"accion": "vendida"}).status_code, 409)
 
         d = almacen.actualizar(pid, lambda x: x.update(sugerido_manual={"precio": 100}))
@@ -300,7 +364,6 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.c.post(inventario + "/debate-precio").status_code, 200)
             lanzar.assert_called_once_with(["--debate-precio", "--ids", pid])
 
-        aprobado["fuentes"] = rev["firma"]
         r = self.c.post(inventario, json={**aprobado, "speech": {**partes, "gancho": "Llévalo por S/ 90."}})
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.get_json()["error"], "No escribas el precio en el speech: se agrega solo.")
@@ -311,6 +374,7 @@ class ApiTests(unittest.TestCase):
         # una sola aprobación de admin ya publica
         self.assertEqual(r.get_json()["prenda"]["estado"], "en_cola")
         self.assertEqual(r.get_json()["prenda"]["aprobaciones"], 1)
+        self.assertTrue(r.get_json()["prenda"]["puede_publicar"])
         self.assertTrue(all(a["estimado"] for a in almacen.leer(pid)["aprobaciones"]))
 
         almacen.crear("Otro vestido", f, [])

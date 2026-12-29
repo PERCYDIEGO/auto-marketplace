@@ -653,8 +653,8 @@ def main() -> int:
         bloqueadas = [p for p in prendas if not publicacion_habilitada(p)]
         for p in bloqueadas:
             if p.get("estado") == "en_cola" and not p.get("posible_duplicado"):
-                almacen.poner_estado(p["id"], "borrador", "Bloqueada: requiere fuentes vigentes y la aprobación de un admin.")
-            log(f"Bloqueada: {p['ficha'].get('titulo', '')} requiere fuentes vigentes y la aprobación de un admin.")
+                almacen.poner_estado(p["id"], "borrador", "Bloqueada: requiere la aprobación de un admin.")
+            log(f"Bloqueada: {p['ficha'].get('titulo', '')} requiere la aprobación de un admin.")
         prendas = [p for p in prendas if publicacion_habilitada(p)]
     # Ajustes de lo ya publicado (desde Inventario o Drive): vendidas que se quitan y precios cambiados.
     # Se hacen a cualquier hora y no cuentan para el tope: no son publicaciones nuevas.
@@ -748,8 +748,8 @@ def main() -> int:
                     if (not ultima or ultima.get("estado") != "publicando" or not publicacion_habilitada(ultima)
                             or almacen.huella_ficha(ultima["ficha"]) != almacen.huella_ficha(f)):
                         if ultima and ultima.get("estado") == "publicando":
-                            almacen.poner_estado(pid, "borrador", "La ficha cambió o perdió vigencia antes del envío.")
-                        log("   Se bloqueó el envío: vuelve a revisar la ficha y sus fuentes.")
+                            almacen.poner_estado(pid, "borrador", "La ficha cambió o perdió una aprobación antes del envío.")
+                        log("   Se bloqueó el envío. Revisa la ficha y la aprobación de un admin.")
                         continue
                     url = bot.publicar()
                     url = bot.enlace_de(f["titulo"]) or url
@@ -839,7 +839,7 @@ def publicar_mercadolibre(a) -> int:
     if not a.revisar:
         prendas = [p for p in prendas if p.get("estado") in ("en_cola", "borrador", "error") and publicacion_habilitada(p)]
         if not prendas:
-            log("No hay prendas con precio validado y la aprobación de un admin para Mercado Libre.")
+            log("No hay prendas con la aprobación de un admin para Mercado Libre.")
             return 0
 
     if a.revisar:
