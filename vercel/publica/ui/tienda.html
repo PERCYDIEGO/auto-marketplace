@@ -17,6 +17,7 @@
   <link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/ui/fuentes/Archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/ui/tienda.css">
+  {% if tarjetas %}<script src="/ui/tienda.js" defer></script>{% endif %}
 </head>
 <body>
 {% macro icono_whatsapp() -%}
@@ -88,13 +89,18 @@
     {% if tarjetas %}
     <div class="barra"></div>
     <div class="riel" role="group" aria-label="Prendas destacadas">
-      {% for p in tarjetas[:5] %}
-      <a class="cuelga" href="{{ url_for('prenda_publica', pid=p.id) }}">
+      {% for p in tarjetas[:10] %}
+      <a class="cuelga{% if loop.first %} act{% endif %}" href="{{ url_for('prenda_publica', pid=p.id) }}">
         <svg viewBox="0 0 64 58" fill="none" stroke="#1E2832" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M32 34V26c8-3 10-9 9-14a9 9 0 0 0-18 1M32 34L5 56M32 34l27 22"/></svg>
-        <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0]) }}" alt="{{ p.nombre }}" width="240" height="320">
-        <span class="et">S/ {{ p.precio }}</span>
+        <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0]) }}" alt="{{ p.nombre }}" width="300" height="400"{% if loop.index > 5 %} loading="lazy"{% endif %}>
+        <span class="et">S/ {{ p.precio }}</span><span class="et-nom" aria-hidden="true">{{ p.nombre }}</span>
       </a>
       {% endfor %}
+    </div>
+    <div class="mando" role="group" aria-label="Mover el perchero" hidden>
+      <button type="button" aria-label="Prenda anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <span></span><span class="solo-voz" aria-live="polite"></span>
+      <button type="button" aria-label="Prenda siguiente"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
     </div>
     {% endif %}
   </section>
