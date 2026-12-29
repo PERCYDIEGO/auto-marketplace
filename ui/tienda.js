@@ -2,10 +2,10 @@
 (() => {
   const riel = document.querySelector(".riel"), mando = document.querySelector(".mando");
   if (!riel) return;
-  const prendas = [...riel.children], [antes, despues] = mando.querySelectorAll("button"), cuenta = mando.querySelector("span");
+  const prendas = [...riel.children], [antes, despues] = mando.querySelectorAll("button"), [cuenta, voz] = mando.querySelectorAll("span");
   const suave = matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
   const centro = e => e.offsetLeft + e.offsetWidth / 2;
-  let actual = 0, destino = null, quieto, iman, inicio = null, movido = false;
+  let actual = 0, dicha = 0, destino = null, quieto, iman, inicio = null, movido = false;
 
   const pintar = () => {
     const medio = riel.scrollLeft + riel.clientWidth / 2;
@@ -22,7 +22,12 @@
   riel.addEventListener("scroll", () => {
     pintar();
     clearTimeout(quieto);
-    quieto = setTimeout(() => { destino = null; }, 150);
+    quieto = setTimeout(() => {
+      destino = null;
+      if (actual === dicha) return;
+      dicha = actual;
+      voz.textContent = `${cuenta.textContent}: ${prendas[actual].innerText.replace(/\s+/g, " ")}`; // ya quieto: el lector no oye cada paso
+    }, 150);
   }, { passive: true });
   // Desde el destino y no desde la actual: dos toques seguidos avanzan dos prendas.
   antes.addEventListener("click", () => ir((destino ?? actual) - 1));
@@ -31,7 +36,6 @@
   riel.addEventListener("pointerdown", e => {
     movido = false;
     if (e.pointerType !== "mouse" || e.button) return;
-    clearTimeout(iman);
     inicio = { x: e.clientX, left: riel.scrollLeft };
   });
   addEventListener("pointermove", e => {
@@ -39,6 +43,7 @@
     const paso = e.clientX - inicio.x;
     if (!movido && Math.abs(paso) < 6) return;
     movido = true;
+    clearTimeout(iman);
     riel.classList.add("arrastra");
     riel.scrollLeft = inicio.left - paso;
   });
@@ -53,10 +58,14 @@
   addEventListener("pointerup", soltar);
   addEventListener("pointercancel", soltar);
   riel.addEventListener("dragstart", e => e.preventDefault());
-  riel.addEventListener("click", e => { if (movido) e.preventDefault(); }); // arrastrar no abre la prenda
+  riel.addEventListener("click", e => { if (movido && e.detail) e.preventDefault(); }); // arrastrar no abre la prenda; Enter (detail 0) sí
+
+  // Con Tab, la prenda enfocada pasa al centro; con mouse no, para no moverla antes del clic.
+  riel.addEventListener("focusin", e => { if (e.target.matches(":focus-visible")) ir(prendas.indexOf(e.target)); });
 
   mando.hidden = prendas.length < 2;
   // En pantalla ancha empieza en la cuarta: con la primera al centro, la mitad izquierda quedaría vacía.
   if (innerWidth > 760) ir(Math.min(3, prendas.length >> 1), "instant");
   pintar();
+  dicha = actual;
 })();
