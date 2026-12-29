@@ -1237,6 +1237,8 @@ class TiendaPublicaTests(unittest.TestCase):
         self.assertEqual(r.status_code, 503)
         self.assertEqual(r.headers["Cache-Control"], "private, no-cache")
         self.assertIn("No pudimos cargar las prendas. Vuelve a intentarlo en un momento.", r.get_data(as_text=True))
+        self.assertIn("tiktok.com/@modatex_store", r.get_data(as_text=True))
+        self.assertIn('<footer class="licares"><span>Hecho por</span><img src="/ui/licares.svg"', r.get_data(as_text=True))
         self.assertIn("noindex", r.get_data(as_text=True))
         self.assertIn('href="/tienda">Volver a intentar', r.get_data(as_text=True))
 

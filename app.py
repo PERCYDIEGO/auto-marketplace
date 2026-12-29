@@ -248,6 +248,9 @@ def _enlace_whatsapp(numero: str, mensaje: str) -> str:
     return f"https://wa.me/{numero}?text={quote(mensaje, safe='')}"  # %20 y no "+": algunos celulares muestran el "+"
 
 
+TIKTOK_TIENDA = "modatex_store"
+
+
 def _contactos_tienda() -> tuple[str, str]:
     vendedor = almacen.config().get("vendedor") or {}
     numero = re.sub(r"\D", "", str(vendedor.get("whatsapp") or ""))
@@ -255,7 +258,7 @@ def _contactos_tienda() -> tuple[str, str]:
         numero = "51" + numero
     if not re.fullmatch(r"51[0-9]{9}", numero):
         numero = ""
-    return numero, _usuario_tiktok(vendedor.get("tiktok")) or "modatex_store"  # el TikTok de la tienda sale siempre
+    return numero, _usuario_tiktok(vendedor.get("tiktok")) or TIKTOK_TIENDA  # el TikTok de la tienda sale siempre
 
 
 def _contacto_prenda(prenda: dict, numero: str, tiktok: str) -> dict | None:
@@ -303,7 +306,7 @@ def _render_tienda(tarjetas=(), prenda=None, vendedor=("", ""), error="", estado
 
 
 def _tienda_no_disponible():
-    return _render_tienda(error="No pudimos cargar las prendas. Vuelve a intentarlo en un momento.", estado=503,
+    return _render_tienda(vendedor=("", TIKTOK_TIENDA), error="No pudimos cargar las prendas. Vuelve a intentarlo en un momento.", estado=503,
                           reintentar=request.path)
 
 

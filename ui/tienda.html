@@ -136,15 +136,13 @@
   {% endif %}
   {% endif %}
 </main>
-<footer class="pie{% if tarjetas %} pie-tienda{% endif %}">
-  <div class="w">
-    <div class="redes">
-      {% if whatsapp %}<a href="{{ whatsapp }}" target="_blank" rel="noopener noreferrer"><img src="/ui/whatsapp.svg" alt="" width="24" height="24">WhatsApp</a>{% endif %}
-      {% if tiktok %}<a href="{{ tiktok }}" target="_blank" rel="noopener noreferrer">{{ icono_tiktok() }}TikTok</a>{% endif %}
-      <a href="{{ url_for('entrar') }}">Acceso del equipo</a>
-    </div>
-    <span class="fir">Hecho por <img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></span>
+<section class="pie{% if tarjetas %} pie-tienda{% endif %}" aria-label="Contacto">
+  <div class="w redes">
+    {% if whatsapp %}<a href="{{ contactos[prenda.id].url if prenda else whatsapp }}" target="_blank" rel="noopener noreferrer"><img src="/ui/whatsapp.svg" alt="" width="24" height="24">WhatsApp</a>{% endif %}
+    {% if tiktok %}<a href="{{ tiktok }}" target="_blank" rel="noopener noreferrer">{{ icono_tiktok() }}TikTok</a>{% endif %}
+    <a href="{{ url_for('entrar') }}">Acceso del equipo</a>
   </div>
-</footer>
+</section>
+<footer class="licares"><span>Hecho por</span><img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></footer>
 </body>
 </html>
