@@ -95,7 +95,7 @@
       {% for p in tarjetas[:10] %}
       <a class="cuelga{% if loop.first %} act{% endif %}" href="{{ url_for('prenda_publica', pid=p.id) }}">
         <svg viewBox="0 0 64 58" fill="none" stroke="#1E2832" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M32 34V26c8-3 10-9 9-14a9 9 0 0 0-18 1M32 34L5 56M32 34l27 22"/></svg>
-        <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0]) }}" alt="{{ p.nombre }}" width="300" height="400"{% if loop.index > 5 %} loading="lazy"{% endif %}>
+        <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0], mini=1) }}" alt="{{ p.nombre }}" width="300" height="400"{% if loop.index > 5 %} loading="lazy"{% endif %}>
         <span class="et">S/ {{ p.precio }}</span><span class="et-nom" aria-hidden="true">{{ p.nombre }}</span>
       </a>
       {% endfor %}
@@ -114,7 +114,7 @@
       {% for p in tarjetas %}
       <li class="carta">
         <a class="ver" href="{{ url_for('prenda_publica', pid=p.id) }}">
-          <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0]) }}" alt="" width="300" height="400" loading="lazy">
+          <img src="{{ url_for('foto_publica', pid=p.id, nombre=p.fotos[0], mini=1) }}" alt="" width="300" height="400" loading="lazy">
           <span class="precio">S/ {{ p.precio }}</span><span class="nom">{{ p.nombre }}</span><span class="meta">{{ medida(p) }}</span>
         </a>
         {{ contacto(p, 'btn2') }}

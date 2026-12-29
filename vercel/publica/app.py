@@ -437,6 +437,15 @@ def _servir_foto(pid: str, nombre: str, ruta: Path, datos=None):
     return send_file(ruta, max_age=3600)
 
 
+def _miniatura(pid: str, nombre: str, ruta: Path) -> bytes | None:
+    """None si no hay foto o está dañada: se sirve entonces la original."""
+    contenido = ruta.read_bytes() if ruta.is_file() else nube.foto_bajar(pid, nombre) if nube.activa() else None
+    try:
+        return fotos_mod.miniatura(contenido) if contenido else None
+    except OSError:
+        return None
+
+
 @app.get("/tienda/foto/<pid>/<nombre>")
 def foto_publica(pid: str, nombre: str):
     ruta = _ruta_foto(pid, nombre)
@@ -444,6 +453,10 @@ def foto_publica(pid: str, nombre: str):
         datos = _leer_prenda_publica(pid)
         if nombre not in (datos.get("fotos") or []):
             abort(404)
+        if request.args.get("mini") and fotos_mod.Image and (mini := _miniatura(pid, nombre, ruta)):
+            # Un día en la red de Vercel: Supabase entrega cada foto una vez, no en cada visita.
+            return app.response_class(mini, mimetype="image/webp",
+                                      headers={"Cache-Control": "public, max-age=3600, s-maxage=86400"})
         resp = _servir_foto(pid, nombre, ruta, datos)
     except nube.ErrorNube:
         return _tienda_no_disponible()

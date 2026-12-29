@@ -1218,6 +1218,25 @@ class TiendaPublicaTests(unittest.TestCase):
         self.assertEqual(self.c.get(f"/foto/{pid}/foto.jpg").location, "/entrar")
         self.assertEqual(self.c.get("/tienda/privada").location, "/entrar")
 
+    def test_miniatura_de_la_portada(self):
+        from PIL import Image
+        pid = self.items[0]["id"]
+        url = f"/tienda/foto/{pid}/foto.jpg?mini=1"
+        self.assertIn(url, self.c.get("/").get_data(as_text=True))
+        foto = io.BytesIO()
+        Image.new("RGB", (1200, 1600), "red").save(foto, "JPEG")
+        with mock.patch.object(self.app.nube, "activa", return_value=True), \
+                mock.patch.object(self.app.nube, "foto_bajar", return_value=foto.getvalue()) as bajar:
+            r = self.c.get(url)
+            self.assertEqual((r.status_code, r.mimetype), (200, "image/webp"))
+            self.assertEqual(r.headers["Cache-Control"], "public, max-age=3600, s-maxage=86400")
+            self.assertEqual(Image.open(io.BytesIO(r.data)).size, (600, 800))
+            bajar.reset_mock()
+            self.assertEqual(self.c.get(f"/tienda/foto/{pid}/privada.jpg?mini=1").status_code, 404)
+            bajar.assert_not_called()
+            bajar.return_value = b"no es una foto"
+            self.assertEqual(self.c.get(url).location, "https://fotos.example/foto.jpg")
+
     def test_ficha_fotos_metadatos_y_errores(self):
         prenda = self.items[0]
         prenda["fotos"].append("segunda.jpg")

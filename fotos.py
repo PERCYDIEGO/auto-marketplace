@@ -47,6 +47,16 @@ def normalizar(contenido: bytes) -> bytes:
         return salida.getvalue()
 
 
+def miniatura(contenido: bytes) -> bytes:
+    """WebP liviano (600x800 como máximo) para las tarjetas de la tienda."""
+    with Image.open(io.BytesIO(contenido)) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((600, 800))
+        salida = io.BytesIO()
+        im.save(salida, "WEBP", quality=78)
+        return salida.getvalue()
+
+
 def lista_para_subir(ruta: Path) -> Path:
     """Copia limpia en la carpeta temporal (el original no se toca)."""
     datos = ruta.read_bytes()
