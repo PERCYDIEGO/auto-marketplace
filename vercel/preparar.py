@@ -27,7 +27,7 @@ for f in (RAIZ / "ui").iterdir():
         shutil.copy2(f, SALIDA / "ui" / f.name)
 fuentes = SALIDA / "ui" / "fuentes"
 fuentes.mkdir()
-for nombre in ("Archivo.ttf", "OFL.txt", "Phosphor.woff2", "Phosphor-Fill.woff2", "Phosphor-LICENSE.txt"):
+for nombre in ("Archivo.ttf", "Archivo.woff2", "OFL.txt", "Phosphor.woff2", "Phosphor-Fill.woff2", "Phosphor-LICENSE.txt"):
     shutil.copy2(RAIZ / "ui" / "fuentes" / nombre, fuentes / nombre)
 # El PWA debe tener el service worker en la raíz del paquete: app.py lo sirve
 # desde /service-worker.js y ahí se versiona la caché de los recursos visibles.
