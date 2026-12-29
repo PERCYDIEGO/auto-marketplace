@@ -255,7 +255,7 @@ def _contactos_tienda() -> tuple[str, str]:
         numero = "51" + numero
     if not re.fullmatch(r"51[0-9]{9}", numero):
         numero = ""
-    return numero, _usuario_tiktok(vendedor.get("tiktok"))
+    return numero, _usuario_tiktok(vendedor.get("tiktok")) or "modatex_store"  # el TikTok de la tienda sale siempre
 
 
 def _contacto_prenda(prenda: dict, numero: str, tiktok: str) -> dict | None:
@@ -296,7 +296,7 @@ def _render_tienda(tarjetas=(), prenda=None, vendedor=("", ""), error="", estado
     contactos = {t["id"]: _contacto_prenda(t, numero, tiktok) for t in ([prenda] if prenda else tarjetas)}
     html = render_template("tienda.html", tarjetas=tarjetas, prenda=prenda, encabezado=encabezado,
                            introduccion=introduccion, descripcion=descripcion, imagen=imagen, canonica=canonica,
-                           whatsapp=whatsapp, celular=f"{numero[2:5]} {numero[5:8]} {numero[8:]}", tiktok=tiktok, usuario_tiktok=usuario, contactos=contactos, error=error, reintentar=reintentar)
+                           whatsapp=whatsapp, tiktok=tiktok, contactos=contactos, error=error, reintentar=reintentar)
     # El CDN de Vercel guarda 1 min lo que se ve bien: las visitas no leen Supabase cada vez.
     cache = "public, max-age=0, s-maxage=60" if estado == 200 else "private, no-cache"
     return html, estado, {"Cache-Control": cache}

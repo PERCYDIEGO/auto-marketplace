@@ -1252,6 +1252,7 @@ class TiendaPublicaTests(unittest.TestCase):
             html = self.c.get(ruta, base_url="https://tienda.example").get_data(as_text=True)
             enlaces = re.findall(r'href="(https://wa\.me/[^"]+)"', html)
             self.assertEqual(len(enlaces), 3)
+            self.assertNotIn("987 654 321", html)  # el número no se muestra: solo el ícono con su enlace
             self.assertEqual(enlaces[0], enlaces[1])
             enlace_prenda = urlsplit(enlaces[1])
             self.assertEqual(enlace_prenda.path, "/51987654321")
@@ -1316,6 +1317,8 @@ class TiendaPublicaTests(unittest.TestCase):
         for valor in ("@tienda.qa", "https://www.tiktok.com/@tienda.qa?lang=es", "tiktok.com/@tienda.qa"):
             self.assertEqual(self.app._usuario_tiktok(valor), "tienda.qa")
         self.assertEqual(self.app._usuario_tiktok("https://vm.tiktok.com/ZMabc/"), "")
+        self.cfg["vendedor"] = {"tiktok": ""}
+        self.assertEqual(self.app._contactos_tienda()[1], "modatex_store")
         with mock.patch.object(self.app.nube, "remoto", return_value=False), \
                 mock.patch.object(almacen, "guardar_config") as guardar:
             r = self.c.post("/api/config", json={"vendedor": {"tiktok": "https://vm.tiktok.com/ZMabc/"}})
