@@ -88,12 +88,12 @@ h2 { font-size: clamp(26px, 3vw, 38px); }
 .pasos li { counter-increment: p; border-top: 2px dashed var(--tinta); padding-top: 16px; }
 .pasos li b { display: block; font-size: 20px; }
 .pasos li b::before { content: counter(p) ". "; }
-.pie { background: #0E1430; color: var(--blanco); margin-top: 72px; }
+.pie { margin-top: 72px; }
 .redes { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 28px; padding-block: 20px; }
 .redes svg { width: 24px; height: 24px; }
 .pie a { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
-/* La firma va sola en su franja, igual que en el panel (estilo.css): logo oficial sin cambios. */
-.licares { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 85px; padding: 20px 16px; border-top: 1px solid rgba(255,255,255,.18); background: #0E1430; color: var(--blanco); font-size: 14px; }
+/* El fondo azul es solo de la firma: nada más va dentro. Logo oficial sin cambios. */
+.licares { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 85px; padding: 20px 16px; background: #0E1430; color: var(--blanco); font-size: 14px; }
 .licares img { display: block; width: auto; height: 44px; }
 .pie.pie-tienda { margin-top: 0; }
 
