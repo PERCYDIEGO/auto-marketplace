@@ -964,15 +964,10 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict], correo: str 
         raise RechazoAprobacion("Esta aprobación necesita el identificador del celular. Recarga la página.", 400)
     from revision_precio import fuentes
     rev = fuentes(d)
-    firma = rev["firma"]
-    if not firma:
-        raise RechazoAprobacion("Busca anuncios vigentes antes de aprobar el precio.", 409)
-    if firma != cuerpo.get("fuentes") or fuentes({**d, "ficha": f})["firma"] != firma:
-        raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
     # Volvió a «Por aprobar» con su aprobación vieja: la nueva del mismo equipo la reemplaza (no suma ni se rechaza).
     actuales = [x for x in almacen.aprobaciones(d, f) if str(x.get("dispositivo_id")) != dispositivo]
     aprobacion = {"dispositivo_id": dispositivo, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f),
-                  "fuentes": firma, "admin": True, "correo": correo}
+                  "fuentes": rev["firma"], "admin": True, "correo": correo}
     if rev["estimado"]:
         aprobacion["estimado"] = True
     if "speech" in cuerpo:
@@ -1244,7 +1239,7 @@ def api_publicar():
         if prenda and prenda.get("posible_duplicado"):
             return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if not prenda or not almacen.puede_publicar(prenda):
-            return _error("La revisión en Facebook requiere un precio con fuentes y la aprobación del admin.", 409)
+            return _error("La revisión en Facebook requiere la aprobación de un admin.", 409)
     # Publicar en Facebook va sin ventanas; iniciar sesión, revisar y Mercado Libre sí muestran la suya.
     if not _lanzar(args, consola=marketplace != "facebook" or modo in ("login", "revisar")):
         return _error("No se pudo solicitar la operación a la PC.", 503)
