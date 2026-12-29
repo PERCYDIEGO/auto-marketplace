@@ -723,13 +723,22 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
   .vd-galeria { max-width: 500px; }
 }
 @media (min-width: 1150px) { .vd-cuadricula { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (max-width: 680px) {
-  header.top:has(.vd-nav) .nav { width: 100%; gap: 2px; }
-  header.top:has(.vd-nav) .nav a { position: relative; flex: 1 0 auto; min-width: 0; min-height: 44px; padding: 0 3px; text-align: center; line-height: 1.15; white-space: normal; }
-  header.top:has(.vd-nav) .nav a:first-child { flex: 1 1 48px; }
-  header.top:has(.vd-nav) .nav a .nav-num { position: absolute; right: 0; top: -7px; }
+/* 6 secciones no caben junto a la marca: pasan a su propia fila */
+@media (max-width: 1439px) {
+  header.top:has(.vd-nav) { flex-wrap: wrap; }
+  header.top:has(.vd-nav) .nav { order: 3; width: 100%; }
+  header.top:has(.vd-nav) .nav a { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
 }
-@media (max-width: 440px) { header.top:has(.vd-nav) .nav a { font-size: 12px; } }
+/* Celular: ícono arriba y nombre corto abajo; ninguna sección se encoge más que su texto */
+@media (max-width: 680px) {
+  header.top:has(.vd-nav) .nav { gap: 0; border-radius: 14px; }
+  header.top:has(.vd-nav) .nav a { position: relative; flex: 1 0 auto; flex-direction: column; gap: 3px; min-height: 48px; padding: 0 2px; border-radius: 11px; font-size: 12px; line-height: 1.15; }
+  header.top:has(.vd-nav) .nav a > i { display: block; font-size: 20px; }
+  header.top:has(.vd-nav) .nav a > span { text-transform: capitalize; }
+  header.top:has(.vd-nav) .nav a .nav-num { position: absolute; left: 50%; top: 1px; min-width: 18px; height: 18px; padding: 0 4px; font-size: 11px; }
+  .nav-largo { display: none; }
+}
+@media (max-width: 359px) { header.top:has(.vd-nav) .nav a { padding: 0; font-size: 11px; } }
 
 /* Firma del autor */
 .licares { position: sticky; top: 100vh; display: flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-height: 85px; padding: 20px 16px; border-top: 1px solid var(--border); background: #0E1430; color: #fff; font-size: 14px; }
