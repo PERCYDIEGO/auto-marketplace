@@ -1239,7 +1239,7 @@ def api_publicar():
         if prenda and prenda.get("posible_duplicado"):
             return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if not prenda or not almacen.puede_publicar(prenda):
-            return _error("La revisión en Facebook requiere un precio con fuentes y la aprobación del admin.", 409)
+            return _error("La revisión en Facebook requiere la aprobación de un admin.", 409)
     # Publicar en Facebook va sin ventanas; iniciar sesión, revisar y Mercado Libre sí muestran la suya.
     if not _lanzar(args, consola=marketplace != "facebook" or modo in ("login", "revisar")):
         return _error("No se pudo solicitar la operación a la PC.", 503)

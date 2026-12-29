@@ -203,7 +203,6 @@ function fuentesPrecio(p) {
   const opiniones = informe.opiniones || [], errores = informe.errores || [];
   const consultando = st.publicador?.modo === "debate" && st.publicador.actual === p.id;
   const montos = opiniones.map(o => Number(o.precio));
-  const avisoBase = r.base_insuficiente ? " Menos de 3 comparables vigentes en Marketplace: estimado por las 3 IA con búsqueda web, no un precio de mercado confirmado." : "";
   let estado = "Aún no pediste opinión a las IA. Puedes aprobar sin ella.";
   if (consultando) estado = "Consultando a las IA… Puede tardar unos minutos. Puedes seguir con otra prenda.";
   else if (r.debate_viejo) estado = "Los anuncios cambiaron. Esta opinión ya no cuenta.";
@@ -211,7 +210,6 @@ function fuentesPrecio(p) {
   else if (montos.length >= 3) estado = `Las 3 IA dieron precios muy distintos: de ${soles(Math.min(...montos))} a ${soles(Math.max(...montos))}. No cambian tu precio.`;
   else if (montos.length) estado = `Respondieron ${montos.length} de 3 IA. Falta completar la opinión.`;
   else if (errores.length) estado = "Ninguna IA respondió. El precio no cambió.";
-  estado += avisoBase;
 
   const mercado = !n ? "Sin anuncios" : m.fija ? `${n} anuncios · fija el precio`
     : m.nueva ? `${Number(sug.nuevas) || 0} de los ${Number(sug.min_nuevas) || 5} anuncios “nuevo” que hacen falta · guía` : `${n} anuncios · guía`;
@@ -233,7 +231,7 @@ function fuentesPrecio(p) {
       ${citas.length ? `<div class="debate-citas">${citas.map(n => `<a href="#fuente-${id}-${Number(n)}" data-rev-fuente="fuente-${id}-${Number(n)}">Anuncio ${Number(n)}</a>`).join("")}</div>` : ""}</li>`;
   }).join("");
   const buscar = `<button type="button" class="btn btn-sm" data-buscar-precio="${id}"${!r.busqueda || st.publicador ? " disabled" : ""}>${n ? "Buscar anuncios otra vez" : "Buscar anuncios"}</button>`;
-  const buscarVisible = !n && !r.firma;
+  const buscarVisible = !r.firma;
   return {
     resumen: `<h4>¿Por qué este precio?</h4>
       <ul class="precios-opiniones">${tarjeta("Marketplace", m.mediana, mercado, "precio-marketplace")}${tarjetas}</ul>
@@ -278,7 +276,7 @@ function avisosPrecio(precio, costo, sug, previsto) {
   if (precio > 0 && diferencia < 0) avisos.push(`A ${soles(precio)} pierdes ${soles(-diferencia)}: te costó ${soles(costo)}.`);
   if (precio > 0 && previsto.piso_aplicado && precio < Number(sug.piso)) avisos.push(`Está por debajo del mínimo de tienda (${soles(sug.piso)}).`);
   if (precioFueraRango(precio, sug)) {
-    avisos.push(`¿Seguro? ${soles(precio)} es mucho ${precio < sug.min ? "menos" : "más"} de ${sug.fuente === "mercado" ? "lo que piden en Marketplace" : "lo que suele valer"} (${soles(sug.min)} a ${soles(sug.max)}).`);
+    avisos.push(`${soles(precio)} es mucho ${precio < sug.min ? "menos" : "más"} de ${sug.fuente === "mercado" ? "lo que piden en Marketplace" : "lo que suele valer"} (${soles(sug.min)} a ${soles(sug.max)}).`);
   }
   return { aviso: avisos.join(" "), ganancia: precio > 0 && diferencia > 0 ? `Ganas ${soles(diferencia)} por prenda.` : "" };
 }
@@ -315,11 +313,11 @@ function seccionPrecio(p, precio, b) {
       <div class="input-pre ap-costo"><span aria-hidden="true">S/</span><input class="input" id="ap-costo-${id}" type="number" min="0" max="99999" step="1" inputmode="numeric" data-ap-costo="${id}" value="${esc(costo)}" aria-describedby="ap-costo-h-${id}"${ocupado ? " readonly" : ""}></div>
       <p class="hint" id="ap-costo-h-${id}">Solo lo ves tú.</p>
     </div>
-    <p class="aviso-precio" id="ap-w-${id}" role="status"${avisos.aviso ? "" : " hidden"}>${esc(avisos.aviso)}</p>
     <p class="hint" data-ap-ganancia${avisos.ganancia ? "" : " hidden"}>${esc(avisos.ganancia)}</p>
     <p class="hint" role="status" id="ap-guardado-${id}"></p>
-    ${r.estimado || (sug.precio > 0 && sug.fuente === "estimado" && !sug.piso_aplicado) ? `<div class="aviso aviso-warn"><div><p>Precio calculado sin anuncios suficientes. Puede estar alto o bajo.</p></div></div>` : ""}
+    ${r.estimado || (sug.precio > 0 && sug.fuente === "estimado" && !sug.piso_aplicado) ? `<div class="aviso aviso-warn"><div><p>Precio calculado sin anuncios suficientes. Puede estar alto o bajo.</p></div></div>` : r.fecha && !r.vigente ? `<div class="aviso aviso-warn"><div><p>Estos anuncios son de una búsqueda antigua. El precio puede haber cambiado.</p></div></div>` : ""}
     ${opinion.detalles}
+    <p class="aviso-precio" id="ap-w-${id}" role="status"${avisos.aviso ? "" : " hidden"}>${esc(avisos.aviso)}</p>
   </section>`;
 }
 
@@ -565,7 +563,7 @@ function pintarRevision() {
     boton.dataset.revision = "estimadas";
     sinFuentes.before(boton);
   }
-  const botones = {con: [`Con anuncios parecidos (${con})`, con], estimadas: [`Precio calculado (${estimadas})`, estimadas], sin: [`Sin anuncios (${sin})`, sin], todas: [`Todas (${pendientes.length})`, pendientes.length]};
+  const botones = {con: [`Con anuncios parecidos (${con})`, con], estimadas: [`Precio calculado (${estimadas})`, estimadas], sin: [`Sin anuncios recientes (${sin})`, sin], todas: [`Todas (${pendientes.length})`, pendientes.length]};
   for (const b of grupo.querySelectorAll("[data-revision]")) {
     const [rotulo, cantidad] = botones[b.dataset.revision];
     const activo = st.filtro === "aprobar" && st.revision === b.dataset.revision;
@@ -597,7 +595,7 @@ function pintar() {
   if (!lista.length) {
     const msg = q ? ["magnifying-glass", "No hay prendas con ese nombre", "Prueba con otra palabra."]
       : PUBLICAR_PAGE && st.filtro === "aprobar" && st.revision === "con" && st.prendas.some(POR_APROBAR)
-        ? ["magnifying-glass", "Todavía no hay fichas con fuentes vigentes", "Revisa las fichas pendientes o busca más comparables."]
+        ? ["magnifying-glass", "Todavía no hay prendas con anuncios recientes", "Revisa las fichas pendientes o busca más comparables."]
       : PUBLICAR_PAGE && st.filtro === "aprobar" && st.revision !== "todas" && st.prendas.some(POR_APROBAR)
         ? ["check-circle", "No hay fichas en este filtro", "Abre Todas para revisar las demás fichas."]
       : st.filtro === "vendidas" ? ["hand-coins", "Aún no hay vendidas", "Cuando vendas una, márcala con «Vendida» y se quita de Marketplace."]
@@ -791,7 +789,7 @@ async function guardarCampoPrecio(inp, accion) {
   const valor = accion === "marca" ? inp.checked : vacio ? "" : Number(v);
   if (valor === actual) {
     delete b[accion];
-    return;
+    return true;
   }
   st.guardandoPrecio.add(id);
   bloquearPrecio(id, true);
@@ -922,8 +920,8 @@ async function aprobar(id, btn) {
   const p = st.prendas.find(x => x.id === id);
   if (!p || p.posible_duplicado || st.guardandoPrecio.has(id)) return;
   const b = st.borradores[id] || {};
-  if (b.descuento !== undefined) return guardarCampoPrecio($(`ap-dc-${id}`), "descuento");
-  if (b.costo !== undefined) return guardarCampoPrecio($(`ap-costo-${id}`), "costo");
+  if (b.descuento !== undefined && await guardarCampoPrecio($(`ap-dc-${id}`), "descuento") !== true) return;
+  if (b.costo !== undefined && await guardarCampoPrecio($(`ap-costo-${id}`), "costo") !== true) return;
   const dispositivo = dispositivoId();
   if (!dispositivo) { toast("Habilita el almacenamiento de este navegador para registrar la aprobación.", "warning"); return; }
   const val = k => document.querySelector(`[data-ap="${k}"][data-id="${id}"]`)?.value ?? "";

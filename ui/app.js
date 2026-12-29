@@ -298,8 +298,8 @@ async function guardar(cola) {
       fd.append("fotos_rol", JSON.stringify(st.fotos_rol));
       fd.append("descripcion", $("desc").value.trim());
       fd.append("ficha", JSON.stringify(fichaActual()));
-      // Sin precio manual siempre se guarda como borrador; el precio se
-      // valida en Inventario con anuncios comparables antes de aprobar.
+      // Sin precio manual siempre se guarda como borrador; un admin
+      // revisa el precio en Publicar antes de aprobar.
       fd.append("cola", cola && Number(fichaActual().precio) > 0 ? "1" : "0");
       guardada = (await api("/api/prendas", fd)).prenda;
       toast(cola ? "Borrador guardado. Falta aprobarlo para publicar." : "Borrador guardado.");
