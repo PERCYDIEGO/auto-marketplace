@@ -169,6 +169,15 @@ class BotMarketplace:
         if self.sesion_activa():
             print(" Facebook: sesión iniciada.")
             return
+        if self.headless:  # nadie ve la ventana: solo se espera a que cargue, no a que inicien sesión
+            fin = time.time() + 60
+            while not self.bloqueo() and time.time() < fin:
+                time.sleep(3)
+                if self.sesion_activa():
+                    print(" Facebook: sesión iniciada.")
+                    return
+            raise ErrorSesion("Facebook pide iniciar sesión o verificar la cuenta, o no terminó de cargar. "
+                              "Las prendas siguen en cola: revisa la cuenta en el Monitor.")
         print("\n" + "=" * 66)
         print("  INICIA SESIÓN EN FACEBOOK en la ventana que se abrió.")
         print("  Queda guardada en esta PC: no se vuelve a pedir.")
@@ -186,16 +195,34 @@ class BotMarketplace:
 
     def ya_publicadas(self) -> str | None:
         """Texto de «Tus publicaciones» en Marketplace (en minúsculas), para no subir dos veces la misma prenda.
-        None si no se pudo leer: en ese caso se confía solo en el estado guardado de cada prenda."""
-        try:
-            self.page.goto(VENDIENDO, wait_until="domcontentloaded")
-            _pausa(4, 6)
-            for _ in range(4):  # la lista carga al bajar
-                self.page.mouse.wheel(0, 4000)
-                _pausa(1.5, 2.5)
-            return " ".join(self.page.inner_text("body").lower().split())
-        except PlaywrightError:
+        None si no se pudo leer entera: en ese caso no se sube nada nuevo."""
+        for _ in range(3):  # justo tras guardar una edición, Facebook aún redirige y corta la primera carga
+            try:
+                return self._leer_publicaciones()
+            except PlaywrightError as e:
+                print(f"No se pudo leer «Tus publicaciones»: {str(e).splitlines()[0][:160]}", flush=True)
+                _pausa(4, 6)
+        return None
+
+    def _leer_publicaciones(self) -> str | None:
+        self.page.goto(VENDIENDO, wait_until="domcontentloaded")
+        _pausa(4, 6)
+        if "login" in self.page.url or "checkpoint" in self.page.url:
             return None
+        texto, quietas = "", 0
+        for _ in range(60):  # la lista carga al bajar: se sigue hasta que deja de crecer
+            fichas_ = self.page.get_by_text(re.compile(r"^Marcar como (vendido|disponible)$"))
+            n = fichas_.count()
+            if n:
+                fichas_.nth(n - 1).scroll_into_view_if_needed()
+            self.page.keyboard.press("End")
+            _pausa(1.5, 2.5)
+            nuevo = " ".join(self.page.inner_text("body").lower().split())
+            quietas = quietas + 1 if len(nuevo) <= len(texto) else 0
+            texto = nuevo
+            if quietas >= 4:
+                return texto
+        return None
 
     # ------------------------------------------------------------ utilidades
     def _visible(self, loc, ms: int = 1500):
@@ -487,6 +514,18 @@ class BotMarketplace:
                 raise ErrorSesion("Facebook pidió verificar la cuenta al editar.")
         raise ErrorMarketplace("Pulsé Actualizar pero la página no confirmó. Revisa el precio en Marketplace.")
 
+    def anuncio_caido(self, url_item: str) -> bool:
+        """True solo si Facebook dice que ese anuncio ya no existe (vencido o borrado); ante la duda, False."""
+        m = re.search(r"item/(\d+)|listing_id=(\d+)", url_item or "")
+        if not m:
+            return False
+        try:
+            self.page.goto(f"{FB}marketplace/item/{m.group(1) or m.group(2)}/", wait_until="domcontentloaded")
+            _pausa(4, 6)
+            return "unavailable_product=1" in (self.page.url or "")
+        except PlaywrightError:
+            return False
+
     def _capturar_anuncio(self, item_id: str, carpeta: Path | None) -> str:
         """Guarda el recorte visible de un anuncio y devuelve una URL local segura."""
         if carpeta is None:
@@ -641,8 +680,8 @@ class BotMarketplace:
 
     def _mias_con(self, fila: dict, texto: str) -> int:
         """Cuántos mensajes tuyos con ese texto hay en esa conversación (para confirmar que salió UNO más)."""
-        from mensajes import leer_etiquetas
-        return sum(1 for m in leer_etiquetas(self._etiquetas_chat(fila)) if m["yo"] and m["texto"] == texto)
+        from mensajes import _igual, leer_etiquetas
+        return sum(1 for m in leer_etiquetas(self._etiquetas_chat(fila)) if m["yo"] and _igual(m["texto"], texto))
 
     def enviar_en_chat(self, fila: dict, texto: str) -> None:
         """Escribe y envía en la ventanita ya abierta de esa conversación.
@@ -672,6 +711,38 @@ class BotMarketplace:
             while time.time() < fin:
                 time.sleep(1)
                 if self._mias_con(fila, texto) > antes:
+                    return
+        except (PlaywrightError, PlaywrightTimeout) as exc:
+            print(f"   [detalle] {exc}")
+        raise ErrorSinConfirmar(antes)
+
+    def adjuntar_en_chat(self, fila: dict, ruta: Path) -> None:
+        """Adjunta un archivo y lo envía en la ventanita ya abierta de esa conversación.
+        Lanza ErrorMarketplace si no se adjuntó y ErrorSinConfirmar si se pulsó Enter y no apareció en el chat."""
+        from mensajes import leer_etiquetas
+
+        def mias() -> int:
+            return sum(1 for m in leer_etiquetas(self._etiquetas_chat(fila)) if m["yo"])
+
+        caja, campo = self._caja_chat(fila), self.page.locator('input[type="file"]')
+        # Con más de una ventanita abierta no se sabe de quién es el campo: mejor no adjuntar.
+        if caja is None or campo.count() != 1:
+            raise ErrorMarketplace("No encontré dónde adjuntar el catálogo en esa conversación.")
+        try:
+            antes = mias()
+            campo.set_input_files(str(ruta))
+            self.page.get_by_role("listitem", name=ruta.name).first.wait_for(timeout=20000)
+            _pausa(3, 5)  # Facebook termina de subir el archivo
+            caja.click()
+        except (PlaywrightError, PlaywrightTimeout) as exc:
+            print(f"   [detalle] {exc}")
+            raise ErrorMarketplace("Facebook no dejó adjuntar el catálogo.") from exc
+        try:
+            self.page.keyboard.press("Enter")
+            fin = time.time() + 40
+            while time.time() < fin:
+                time.sleep(1)
+                if mias() > antes:
                     return
         except (PlaywrightError, PlaywrightTimeout) as exc:
             print(f"   [detalle] {exc}")

@@ -13,7 +13,7 @@
   "puerto": 8090,
   "monitor": {
     "activo": true,
-    "cuenta": "",
+    "cuenta": "fb-005",
     "servicio_precios": "marketplace"
   },
   "delivery": true,
@@ -21,7 +21,7 @@
     "zona": "",
     "nombre": "",
     "horario": "",
-    "whatsapp": "982 878 896"
+    "whatsapp": "924426606"
   },
   "piso_tienda": 50,
   "carpeta_drive": "G:\\Mi unidad\\Market place\\Fotos\\Market place",
@@ -37,5 +37,12 @@
   "categoria_unisex": "Ropa y calzado de mujer",
   "incluir_whatsapp": false,
   "descuento_mercado": 10,
-  "ubicacion_marketplace": ""
+  "ultimo_numero_prenda": 71,
+  "ubicacion_marketplace": "",
+  "respuesta_auto": {
+    "activa": true,
+    "texto": "¡Hola, {nombre}! 👋 Qué gusto que nos escribas 😊\n¡Qué buen ojo! 😍 Preguntaste por: {prenda}\n\n📲 Escríbenos al WhatsApp 924426606 y ahí mismo te confirmamos disponibilidad, talla y envío. Atendemos solo por ese medio.\n\n👗 Te dejamos nuestro catálogo actualizado en PDF para que elijas tus favoritas.\n\n🎥 ¡Y acompáñanos en nuestro live de TikTok! Todos los días desde las 6 pm:\nhttps://www.tiktok.com/@modatex_store\n\n¡Te esperamos! 💖 ModaTexStore",
+    "catalogo": true,
+    "desde": "2026-12-28T12:05:08"
+  }
 }

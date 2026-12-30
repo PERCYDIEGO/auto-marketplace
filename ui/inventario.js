@@ -3,8 +3,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const soles = n => "S/ " + Number(n || 0).toLocaleString("es-PE");
 const PUBLICAR_PAGE = location.pathname === "/publicar";
-const st = { prendas: [], firma: "", filtro: PUBLICAR_PAGE ? "aprobar" : "activas", q: "", publicador: null, valores: {}, enVuelo: new Set(), error: false, resumenDicho: "" };
-let cargaInventario = 0;
+const st = { prendas: [], firma: "", filtro: PUBLICAR_PAGE ? "aprobar" : "publicado", ordenar: "reciente", q: "", publicador: null, valores: {}, enVuelo: new Set(), error: false, resumenDicho: "" };
+let cargaInventario = 0, cargando = 0;
 
 /* ---------- utilidades ---------- */
 function toast(msg, icon = "check-circle", accion = null) {
@@ -40,7 +40,7 @@ function dispositivoId() {
   }
 }
 async function api(url, cuerpo) {
-  const op = cuerpo === undefined ? { cache: "no-store" }
+  const op = cuerpo === undefined ? { cache: "no-store", signal: AbortSignal.timeout?.(60000) }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) };
   const r = await fetch(url, op).catch(() => {
     throw Object.assign(new Error("Sin conexión. Revisa tu internet y vuelve a intentar."), { red: true });
@@ -58,14 +58,23 @@ const CERRADA = ["vendido", "por_quitar", "descartado"];
 const ACTIVA = p => !CERRADA.includes(p.estado);
 const POR_APROBAR = p => p.estado === "borrador" || p.estado === "error";
 const EN_TURNO = p => p.estado === "en_cola" || p.estado === "publicando";
-const FILTROS = [
+function publicadaEnMarketplace(p) {
+  const url = String(p.url || "").trim();
+  if (url) return /^https?:\/\/(?:[a-z0-9-]+\.)*facebook\.com\/marketplace\/item\/\d+(?:[/?#]|$)/i.test(url);
+  // El publicador puede confirmar la publicación aunque Facebook no devuelva el enlace.
+  return Boolean(p.publicado && /\bmarketplace\b/i.test(p.detalle || ""));
+}
+const PUBLICADA = p => p.estado === "publicado" && publicadaEnMarketplace(p);
+const VENDIDA = p => p.estado === "vendido" || p.estado === "por_quitar";
+const FILTROS = PUBLICAR_PAGE ? [
   ["aprobar", "Por aprobar", POR_APROBAR],
   ["turno", "Por subir", EN_TURNO],
-  ["publicado", "Publicadas", p => p.estado === "publicado"],
-  ["vendidas", "Vendidas", p => p.estado === "vendido" || p.estado === "por_quitar"],
   ["descartadas", "Descartadas", p => p.estado === "descartado"],
+] : [
+  ["publicado", "Publicadas", PUBLICADA],
+  ["vendidas", "Vendidas", VENDIDA],
 ];
-const ESTADO_TXT = { borrador: "Por aprobar", en_cola: "Aprobada · sube sola a Marketplace", publicando: "Publicando ahora…",
+const ESTADO_TXT = { borrador: "Por aprobar", en_cola: "Aprobada · en turno para subir", publicando: "Publicando ahora…",
   publicado: "Publicada", error: "Por aprobar · hubo un problema", por_quitar: "Vendida · se quita de Marketplace", vendido: "Vendida",
   descartado: "Descartada" };
 const ESTADO_ICONO = { publicado: "check-circle", publicando: "circle-notch", borrador: "circle-dashed", en_cola: "clock",
@@ -75,13 +84,15 @@ const pendiente = p => p.estado === "por_quitar" || (p.estado === "publicado" &&
 st.guardandoPrecio = new Set();
 st.borradores = {};  // lo que van escribiendo en las tarjetas «Por aprobar» (sobrevive al repintar)
 // El celular puede recargar la página sola: el filtro, la búsqueda y lo escrito se recuperan en esta pestaña.
-// No se guarda el tope (recargar con muchas fotos la volvería a tumbar) ni las confirmaciones de precio.
+// El tope queda en memoria para evitar recargar con demasiadas fotos. El estado del speech también es temporal.
 const MEMORIA = "modastore-" + location.pathname;
-const NO_GUARDAR = ["speechOcupado", "speechError", "confirmacion", "estimado"];
 function recordar() {
   if (!st.filtroElegido) return;
-  const { filtro, revision, q, valores, borradores } = st;
-  try { sessionStorage.setItem(MEMORIA, JSON.stringify({ filtro, revision, q, valores, borradores }, (k, v) => NO_GUARDAR.includes(k) ? undefined : v)); } catch { /* sin almacenamiento: sigue en memoria */ }
+  const { filtro, revision, ordenar, q, valores, borradores } = st;
+  try {
+    sessionStorage.setItem(MEMORIA, JSON.stringify({ filtro, revision, ordenar, q, valores, borradores },
+      (k, v) => k === "speechOcupado" || k === "speechError" ? undefined : v));
+  } catch { /* sin almacenamiento: sigue en memoria */ }
 }
 function recuperar() {
   try {
@@ -89,22 +100,22 @@ function recuperar() {
     if (!m) return;
     st.valores = m.valores || {}; st.borradores = m.borradores || {};
     if (new URLSearchParams(location.search).has("foco") || !FILTROS.some(f => f[0] === m.filtro)) return;
-    st.filtro = m.filtro; st.revision = m.revision; st.q = $("buscar").value = m.q || ""; st.filtroElegido = true;
+    st.filtro = m.filtro; st.revision = m.revision; st.ordenar = m.ordenar || "reciente"; st.q = $("buscar").value = m.q || ""; st.filtroElegido = true;
   } catch { /* memoria dañada: se empieza de cero */ }
 }
 
 function resumen() {
-  const pub = st.prendas.filter(p => p.estado === "publicado");
-  const aprobar = st.prendas.filter(POR_APROBAR);
-  const vend = st.prendas.filter(p => p.estado === "vendido" || p.estado === "por_quitar");
+  const pub = st.prendas.filter(PUBLICADA);
+  const aprobar = PUBLICAR_PAGE ? st.prendas.filter(POR_APROBAR) : [];
+  const vend = st.prendas.filter(VENDIDA);
   const suma = l => l.reduce((a, p) => a + Number(p.ficha.precio || 0), 0);
   $("r-pub").textContent = pub.length; $("r-pub-valor").textContent = pub.length ? soles(suma(pub)) + " en total" : "";
   $("r-cola").textContent = aprobar.length;
-  const enCola = st.prendas.filter(p => p.estado === "en_cola").length;
+  const enCola = PUBLICAR_PAGE ? st.prendas.filter(p => p.estado === "en_cola").length : 0;
   $("r-cola-txt").textContent = aprobar.length ? "Revísalas y apruébalas abajo" : (enCola ? `${enCola} aprobada${enCola > 1 ? "s" : ""} en turno` : "Nada pendiente");
   $("r-vend").textContent = vend.length; $("r-vend-valor").textContent = vend.length ? soles(suma(vend)) + " vendido" : "";
 
-  const pend = st.prendas.filter(pendiente);
+  const pend = PUBLICAR_PAGE ? [] : [...pub, ...vend].filter(pendiente);
   const precios = pend.filter(p => p.estado === "publicado").length, quitar = pend.length - precios;
   $("pendientes").hidden = !pend.length && !enCola;
   const partes = [];
@@ -113,15 +124,16 @@ function resumen() {
   if (enCola) partes.push(`${enCola} aprobada${enCola > 1 ? "s" : ""} por publicar`);
   $("pend-t").textContent = partes.length ? partes.join(" · ") : "Marketplace al día";
   const trabajando = !!st.publicador;
-  $("pend-p").textContent = trabajando ? "Lo está haciendo ahora. No cierres la ventana de Chrome que se abrió."
-    : "Se hace solo en los próximos 15 minutos, si la computadora está prendida. ¿No quieres esperar?";
-  $("aplicar").disabled = trabajando;
+  $("pend-p").textContent = trabajando ? "Lo está haciendo ahora, sin abrir ventanas. No apagues la computadora."
+    : st.freno || "Pulsa el botón para enviarlo a Marketplace. La computadora debe estar prendida.";
+  $("aplicar").disabled = trabajando || !!st.freno;
 
-  const dicho = `${st.prendas.filter(ACTIVA).length} disponibles` + (partes.length ? " · " + partes.join(" · ") : "");
+  const dicho = (PUBLICAR_PAGE ? `${aprobar.length} por aprobar` : `${pub.length} publicadas en Marketplace`)
+    + (partes.length ? " · " + partes.join(" · ") : "");
   if (dicho !== st.resumenDicho) { st.resumenDicho = dicho; $("inv-estado").textContent = dicho; }
 
   // Aviso de fotos nuevas en Drive que aún no se han importado.
-  const pendDrive = st.drivePend || [];
+  const pendDrive = PUBLICAR_PAGE ? st.drivePend || [] : [];
   const bp = $("drive-pend");
   if (bp) {
     bp.hidden = !pendDrive.length;
@@ -137,13 +149,17 @@ function pintarFiltros() {
   if (!$("filtros").children.length) {
     $("filtros").innerHTML = FILTROS.map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="false">${t}<span></span></button>`).join("");
     // Filtro recuperado tras recargar: en celular puede quedar fuera de la franja.
-    setTimeout(() => $("filtros").querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "center" }));
+    // Se mueve solo la franja: scrollIntoView arrastraba la página y escondía el título de Publicar.
+    setTimeout(() => {
+      const f = $("filtros"), b = f.querySelector('[aria-pressed="true"]');
+      if (b) f.scrollLeft += b.getBoundingClientRect().left - f.getBoundingClientRect().left - (f.clientWidth - b.offsetWidth) / 2;
+    });
   }
   for (const [k, , fn] of FILTROS) {
     const b = $("filtros").querySelector(`[data-f="${k}"]`), n = st.prendas.filter(fn).length;
     b.setAttribute("aria-pressed", String(st.filtro === k));
     b.querySelector("span").textContent = n;
-    b.hidden = PUBLICAR_PAGE ? k !== "aprobar" : (k === "descartadas" && !n && st.filtro !== k);
+    b.hidden = (k === "turno" || k === "descartadas") && !n && st.filtro !== k;
   }
 }
 
@@ -166,6 +182,8 @@ function porQue(sug, id, clase = "") {
 // «Marketplace S/ 55 · anuncios de S/ 40 a 140» (rango real) o «Estimado S/ 140 · 130–150».
 const FUENTE = { mercado: "Marketplace", tienda: "Según tienda", estimado: "Estimado" };
 const etiquetaSug = sug => FUENTE[sug.fuente] || "Estimado";
+// Tu mínimo por precio de tienda puede pasar lo que piden otros: se dice, y no se ofrece «Usar».
+const sobreRango = sug => Boolean(sug.piso_aplicado && Number(sug.precio) > Number(sug.max));
 const rangoSug = sug => sug.fuente === "mercado" ? `anuncios de S/ ${Number(sug.min)} a ${Number(sug.max)}`
   : sug.fuente === "tienda" ? `nueva en tienda hasta S/ ${Number(sug.max)}` : `${Number(sug.min)}–${Number(sug.max)}`;
 
@@ -213,7 +231,7 @@ function fuentesPrecio(p) {
       ${citas.length ? `<div class="debate-citas">${citas.map(n => `<a href="#fuente-${id}-${Number(n)}" data-rev-fuente="fuente-${id}-${Number(n)}">Anuncio ${Number(n)}</a>`).join("")}</div>` : ""}</li>`;
   }).join("");
   const buscar = `<button type="button" class="btn btn-sm" data-buscar-precio="${id}"${!r.busqueda || st.publicador ? " disabled" : ""}>${n ? "Buscar anuncios otra vez" : "Buscar anuncios"}</button>`;
-  const buscarVisible = !n && !r.firma;
+  const buscarVisible = !r.firma;
   return {
     resumen: `<h4>¿Por qué este precio?</h4>
       <ul class="precios-opiniones">${tarjeta("Marketplace", m.mediana, mercado, "precio-marketplace")}${tarjetas}</ul>
@@ -251,16 +269,15 @@ function detallePrecio(sug, precio, previsto, descuento, id) {
   return `Referencia ${soles(sug.referencia)} − ${descuento} %${previsto.redondeado ? `, redondeado a ${soles(previsto.precio)}` : ""}.`;
 }
 
-function avisosPrecio(precio, costo, sug, previsto, confirmacion = false) {
+function avisosPrecio(precio, costo, sug, previsto) {
   const avisos = [];
   const diferencia = costo === "" ? null : precio - Number(costo);
   if (precio > 0 && diferencia === 0) avisos.push("A este precio no ganas nada.");
   if (precio > 0 && diferencia < 0) avisos.push(`A ${soles(precio)} pierdes ${soles(-diferencia)}: te costó ${soles(costo)}.`);
   if (precio > 0 && previsto.piso_aplicado && precio < Number(sug.piso)) avisos.push(`Está por debajo del mínimo de tienda (${soles(sug.piso)}).`);
   if (precioFueraRango(precio, sug)) {
-    avisos.push(`¿Seguro? ${soles(precio)} es mucho ${precio < sug.min ? "menos" : "más"} de ${sug.fuente === "mercado" ? "lo que piden en Marketplace" : "lo que suele valer"} (${soles(sug.min)} a ${soles(sug.max)}).`);
+    avisos.push(`${soles(precio)} es mucho ${precio < sug.min ? "menos" : "más"} de ${sug.fuente === "mercado" ? "lo que piden en Marketplace" : "lo que suele valer"} (${soles(sug.min)} a ${soles(sug.max)}).`);
   }
-  if (confirmacion) avisos.push("Toca el botón de aprobación otra vez para dejarlo así.");
   return { aviso: avisos.join(" "), ganancia: precio > 0 && diferencia > 0 ? `Ganas ${soles(diferencia)} por prenda.` : "" };
 }
 
@@ -269,7 +286,6 @@ function precioFueraRango(precio, sug) {
 }
 
 function textoAprobar(p, precio) {
-  if (!p.revision_precio?.firma) return "Primero busca anuncios";
   const verbo = p.aprobaciones ? "Confirmar" : "Aprobar";
   return precio > 0 ? `${verbo} a ${soles(precio)}` : verbo;
 }
@@ -297,13 +313,11 @@ function seccionPrecio(p, precio, b) {
       <div class="input-pre ap-costo"><span aria-hidden="true">S/</span><input class="input" id="ap-costo-${id}" type="number" min="0" max="99999" step="1" inputmode="numeric" data-ap-costo="${id}" value="${esc(costo)}" aria-describedby="ap-costo-h-${id}"${ocupado ? " readonly" : ""}></div>
       <p class="hint" id="ap-costo-h-${id}">Solo lo ves tú.</p>
     </div>
-    <p class="aviso-precio" id="ap-w-${id}" role="status"${avisos.aviso ? "" : " hidden"}>${esc(avisos.aviso)}</p>
     <p class="hint" data-ap-ganancia${avisos.ganancia ? "" : " hidden"}>${esc(avisos.ganancia)}</p>
     <p class="hint" role="status" id="ap-guardado-${id}"></p>
-    ${r.estimado || (sug.precio > 0 && sug.fuente === "estimado" && !sug.piso_aplicado) ? `<div class="aviso aviso-warn"><div><p>Precio calculado sin anuncios suficientes. Puede estar alto o bajo.</p>
-      <label class="precio-casilla"><input type="checkbox" id="ap-estimado-${id}" data-ap-estimado="${id}"${b.estimado === String(precio) ? " checked" : ""}> Revisé este precio y quiero usarlo</label>
-      <p class="hint" data-ap-revisar role="status"></p></div></div>` : ""}
+    ${r.estimado || (sug.precio > 0 && sug.fuente === "estimado" && !sug.piso_aplicado) ? `<div class="aviso aviso-warn"><div><p>Precio calculado sin anuncios suficientes. Puede estar alto o bajo.</p></div></div>` : r.fecha && !r.vigente ? `<div class="aviso aviso-warn"><div><p>Estos anuncios son de una búsqueda antigua. El precio puede haber cambiado.</p></div></div>` : ""}
     ${opinion.detalles}
+    <p class="aviso-precio" id="ap-w-${id}" role="status"${avisos.aviso ? "" : " hidden"}>${esc(avisos.aviso)}</p>
   </section>`;
 }
 
@@ -404,9 +418,9 @@ function filaAprobar(p) {
       ${seccionPrecio(p, precio, b)}
       <div class="ap-cierre">
         <div class="ops ap-ops-principal">
-          ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${!p.revision_precio?.firma || st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
+          ${duplicado ? "" : `<button type="button" class="btn btn-primary" data-aprobar="${id}"${st.guardandoPrecio.has(p.id) ? " disabled" : ""}>${textoAprobar(p, Number(precio))}</button>`}
           <button type="button" class="btn btn-ghost" data-acc="descartar" data-id="${id}"><i class="ph ph-x" aria-hidden="true"></i>Descartar</button>
-          ${duplicado ? "" : `<p class="hint aprobacion-paso">${p.aprobaciones ? "Falta aprobar en otro celular distinto" : "Falta aprobar en 2 celulares"}</p>`}
+          ${duplicado ? "" : `<p class="hint aprobacion-paso">Falta tu aprobación</p>`}
         </div>
         <details class="ap-desc" data-desc="${id}">
           <summary><i class="ph ph-text-align-left" aria-hidden="true"></i>Descripción <small>(se publica así · toca para revisar)</small></summary>
@@ -446,8 +460,8 @@ function fila(p) {
       ${boton}
     </div>
     ${sug.precio ? `<div class="sug">
-      <span>${etiquetaSug(sug)} <b>${soles(sug.precio)}</b> · ${rangoSug(sug)}</span>${confianzaHtml(sug)}
-      ${Number(sug.precio) !== Number(f.precio) ? `<button type="button" class="btn btn-ghost btn-xs" data-usar="${id}" data-valor="${Number(sug.precio)}">Usar ${soles(sug.precio)}</button>` : ""}
+      <span>${sobreRango(sug) ? "Tu mínimo por precio de tienda" : etiquetaSug(sug)} <b>${soles(sug.precio)}</b> · ${sobreRango(sug) && sug.fuente !== "mercado" ? "suele valer " : ""}${rangoSug(sug)}</span>${confianzaHtml(sug)}
+      ${Number(sug.precio) !== Number(f.precio) && !sobreRango(sug) ? `<button type="button" class="btn btn-ghost btn-xs" data-usar="${id}" data-valor="${Number(sug.precio)}">Usar ${soles(sug.precio)}</button>` : ""}
       ${porQue(sug, id)}
     </div>` : `<div class="sug"><span>${esc(sug.razon || "")}</span></div>`}`;
 
@@ -457,6 +471,7 @@ function fila(p) {
   if (p.estado === "descartado") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Recuperar</button>`;
   if (p.estado === "por_quitar") ops += `<button type="button" class="btn btn-sm" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>No se vendió</button>`;
   if (p.estado === "vendido") ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="republicar" data-id="${id}"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Publicar de nuevo</button>`;
+  if (p.estado === "vendido" && !publicadaEnMarketplace(p)) ops += `<button type="button" class="btn btn-sm btn-ghost" data-acc="deshacer" data-id="${id}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>No se vendió</button>`;
 
   return `<li data-id="${id}" tabindex="-1" class="${vendida ? "es-vendida" : ""}">
     ${foto}
@@ -532,22 +547,23 @@ const claseRevision = p => p.revision_precio?.estimado ? "estimadas" : tieneFuen
 function pintarRevision() {
   if (!PUBLICAR_PAGE) return;
   const grupo = $("revision-filtros");
+  grupo.hidden = st.filtro !== "aprobar";
+  if (grupo.hidden) return;
   const pendientes = st.prendas.filter(POR_APROBAR);
   const con = pendientes.filter(tieneFuentes).length;
   const estimadas = pendientes.filter(p => claseRevision(p) === "estimadas").length;
   const sin = pendientes.length - con - estimadas;
   const admiteEstimadas = pendientes.some(p => Object.hasOwn(p.revision_precio || {}, "estimado"));
-  const texto = `${con} con fuentes${admiteEstimadas ? ` · ${estimadas} estimadas` : ""} · ${sin} pendientes de fuentes`;
+  const texto = `${con} con anuncios parecidos${admiteEstimadas ? ` · ${estimadas} con precio calculado` : ""} · ${sin} sin anuncios`;
   const resumenPrecio = $("revision-resumen");
   if (resumenPrecio.textContent !== texto) resumenPrecio.textContent = texto;
-  grupo.hidden = false;
   if (!grupo.querySelector('[data-revision="estimadas"]')) {
     const sinFuentes = grupo.querySelector('[data-revision="sin"]');
     const boton = sinFuentes.cloneNode();
     boton.dataset.revision = "estimadas";
     sinFuentes.before(boton);
   }
-  const botones = {con: [`Con fuentes (${con})`, con], estimadas: [`Estimadas (${estimadas})`, estimadas], sin: [`Pendientes de fuentes (${sin})`, sin], todas: [`Todas (${pendientes.length})`, pendientes.length]};
+  const botones = {con: [`Con anuncios parecidos (${con})`, con], estimadas: [`Precio calculado (${estimadas})`, estimadas], sin: [`Sin anuncios recientes (${sin})`, sin], todas: [`Todas (${pendientes.length})`, pendientes.length]};
   for (const b of grupo.querySelectorAll("[data-revision]")) {
     const [rotulo, cantidad] = botones[b.dataset.revision];
     const activo = st.filtro === "aprobar" && st.revision === b.dataset.revision;
@@ -555,7 +571,6 @@ function pintarRevision() {
     if (b.textContent !== rotulo) b.textContent = rotulo;
     b.disabled = !cantidad && !activo;
     b.setAttribute("aria-pressed", String(activo));
-    b.classList.toggle("btn-primary", activo);
   }
 }
 
@@ -569,6 +584,9 @@ function pintar() {
   const lista = st.prendas.filter(fn).filter(p => !PUBLICAR_PAGE || st.filtro !== "aprobar" || st.revision === "todas"
     || claseRevision(p) === st.revision).filter(p => !q || [p.ficha.titulo, p.clave_drive, p.codigo_prenda]
     .some(valor => String(valor || "").toLowerCase().includes(q)));
+  const nro = p => p.numero_prenda || 0, soles_ = p => Number(p.ficha.precio) || 0;
+  lista.sort({ antigua: (a, b) => nro(a) - nro(b), "precio-asc": (a, b) => soles_(a) - soles_(b),
+    "precio-desc": (a, b) => soles_(b) - soles_(a) }[st.ordenar] || ((a, b) => nro(b) - nro(a)));
   st.aprobacionesVisibles = lista.filter(POR_APROBAR);
   const enlazada = st.focoInicialResuelto ? -1 : lista.findIndex(p => p.id === new URLSearchParams(location.search).get("foco"));
   st.tope = Math.max(st.tope || TANDA, enlazada + 1);
@@ -577,15 +595,14 @@ function pintar() {
   if (!lista.length) {
     const msg = q ? ["magnifying-glass", "No hay prendas con ese nombre", "Prueba con otra palabra."]
       : PUBLICAR_PAGE && st.filtro === "aprobar" && st.revision === "con" && st.prendas.some(POR_APROBAR)
-        ? ["magnifying-glass", "Todavía no hay fichas con fuentes vigentes", "Revisa las fichas pendientes o busca más comparables."]
+        ? ["magnifying-glass", "Todavía no hay prendas con anuncios recientes", "Revisa las fichas pendientes o busca más comparables."]
       : PUBLICAR_PAGE && st.filtro === "aprobar" && st.revision !== "todas" && st.prendas.some(POR_APROBAR)
         ? ["check-circle", "No hay fichas en este filtro", "Abre Todas para revisar las demás fichas."]
       : st.filtro === "vendidas" ? ["hand-coins", "Aún no hay vendidas", "Cuando vendas una, márcala con «Vendida» y se quita de Marketplace."]
-      : st.filtro === "aprobar" ? ["check-circle", PUBLICAR_PAGE ? "Todo confirmado" : (st.prendas.some(EN_TURNO) ? "Listo, revisaste todas" : "Nada por aprobar"),
-          PUBLICAR_PAGE ? "No hay borradores esperando confirmación." : (st.prendas.some(EN_TURNO) ? "Las aprobadas suben solas a Marketplace. Míralas en «Por subir»." : "Cuando subas fotos nuevas a Drive (Prenda_número_precio) aparecen aquí para que las revises.")]
+      : st.filtro === "aprobar" ? ["check-circle", "Todo confirmado", "No hay borradores esperando confirmación."]
       : st.filtro === "turno" ? ["check-circle", "Nada por subir", "Aprueba prendas en «Por aprobar» y aparecerán aquí."]
       : st.filtro === "descartadas" ? ["package", "No hay descartadas", "Las prendas que descartes quedan aquí."]
-      : ["package", "No hay prendas aquí", "Sube fotos a tu carpeta de Drive con el nombre Prenda_número_precio (ej. Prenda_12_90)."];
+      : ["package", "Aún no hay prendas publicadas", "Tus prendas aparecen aquí cuando se confirma su publicación en Marketplace."];
     $("lista").innerHTML = `<li class="vacio"><i class="ph ph-${msg[0]}" aria-hidden="true"></i><b>${msg[1]}</b><span>${msg[2]}</span></li>`;
     return;
   }
@@ -603,10 +620,11 @@ function pintar() {
 
 async function cargar(manual = false, mantenerId = null) {
   const carga = ++cargaInventario;
+  cargando++;
   try {
     const j = await api("/api/inventario");
     if (carga !== cargaInventario) return;
-    st.publicador = j.publicador;
+    st.publicador = j.publicador; st.freno = j.freno_publicar;
     const e = $("estado-pub"); e.classList.toggle("activo", !!j.publicador);
     const apagada = !j.publicador && window.PC_APAGADA; if (apagada) e.classList.add("activo");
     $("estado-txt").textContent = apagada ? "PC apagada" : !j.publicador ? "En espera" : j.publicador.modo === "precios" ? "Buscando precios…" : j.publicador.modo === "debate" ? `Debatiendo precios (${j.publicador.hechas || 0}/${j.publicador.total || 0})` : "Publicando…";
@@ -623,19 +641,15 @@ async function cargar(manual = false, mantenerId = null) {
     if (!manual && document.activeElement?.matches?.("#lista input, #lista textarea")) return;
     if (firma === st.firma && !volvio && !manual) return; // nada cambió: no se repinta
     st.firma = firma;
-    for (const [id, b] of Object.entries(st.borradores)) {
+    for (const id of Object.keys(st.borradores)) {
       const p = st.prendas.find(x => x.id === id);
       if (!p || !(POR_APROBAR(p) || admiteSpeech(p))) delete st.borradores[id];
-      else if (b.estimado !== String(b.precio ?? (Number(p.ficha.precio) || ""))) delete b.estimado;
     }
     const mantener = mantenerId && st.prendas.find(p => p.id === mantenerId && POR_APROBAR(p));
     if (PUBLICAR_PAGE && mantener && st.revision !== "todas" && st.revision !== claseRevision(mantener)) st.revision = "todas";
     if (!st.filtroElegido) {
       st.filtroElegido = true;
-      const fichaEnlazada = new URLSearchParams(location.search).has("foco");
-      st.revision = PUBLICAR_PAGE && !fichaEnlazada
-        ? (["con", "estimadas", "sin"].find(k => st.prendas.some(p => POR_APROBAR(p) && claseRevision(p) === k)) || "todas") : "todas";
-       st.filtro = PUBLICAR_PAGE ? "aprobar" : (st.prendas.some(POR_APROBAR) ? "aprobar" : st.prendas.some(EN_TURNO) ? "turno" : "publicado");
+      st.revision = "todas";  // la prenda más nueva se ve primero, tenga fuentes o no
     }
     pintar();
     const foco = new URLSearchParams(location.search).get("foco");
@@ -665,7 +679,7 @@ async function cargar(manual = false, mantenerId = null) {
         <button type="button" class="btn btn-sm" id="reintentar"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i>Reintentar</button></li>`;
       $("reintentar").onclick = () => cargar(true);
     }
-  }
+  } finally { cargando--; }
 }
 
 function avisoCorte(titulo) {
@@ -694,6 +708,8 @@ async function guardarPrecio(id, valor, btn) {
   const n = Number(valor);
   if (!Number.isInteger(n) || n < 1 || n > 99999) { toast("Escribe el precio en soles, sin decimales, entre 1 y 99 999.", "warning"); return; }
   const p = st.prendas.find(x => x.id === id), antes = Number(p?.ficha.precio);
+  const sug = p?.sugerido || {};
+  if (btn && n !== antes && precioFueraRango(n, sug) && !confirm(`${soles(n)} es mucho ${n < sug.min ? "menos" : "más"} de lo que suele valer (${soles(sug.min)} a ${soles(sug.max)}).\n\n¿Guardar ese precio?`)) return;
   const inp = document.querySelector(`[data-precio="${id}"]`);
   st.enVuelo.add(id); ocupado(btn, true); if (inp) inp.readOnly = true;
   try {
@@ -715,7 +731,6 @@ $("lista").addEventListener("input", e => {
     const li = e.target.closest("li.aprobar"), b = st.borradores[li.dataset.id] ||= {};
     if (e.target.dataset.apCosto) b.costo = e.target.value;
     if (e.target.dataset.apDesc) b.descuento = e.target.value;
-    delete b.confirmacion;
     actualizarPrecioTarjeta(li);
   } else if (e.target.dataset.precio) actualizarVistaSpeech(e.target.closest("li"));
   if (e.target.dataset.speechCampo) {
@@ -726,7 +741,7 @@ $("lista").addEventListener("input", e => {
     if (guardar && !b.speechOcupado) guardar.disabled = false;
   }
 });
-function actualizarPrecioTarjeta(li, confirmar = false) {
+function actualizarPrecioTarjeta(li) {
   const id = li.dataset.id, p = st.prendas.find(x => x.id === id);
   const sug = p.sugerido || {}, b = st.borradores[id] || {};
   const campo = $(`ap-p-${id}`), desc = $(`ap-dc-${id}`), costo = $(`ap-costo-${id}`).value;
@@ -736,22 +751,15 @@ function actualizarPrecioTarjeta(li, confirmar = false) {
   if (b.descuento !== undefined) {
     campo.value = cambiaDescuento ? previsto.precio || "" : b.precio ?? (Number(p.ficha.precio) || "");
   }
-  const revisado = $(`ap-estimado-${id}`);
-  if (revisado && b.estimado !== campo.value) {
-    revisado.checked = false;
-    delete b.estimado;
-  }
-  if (revisado && !confirmar) li.querySelector("[data-ap-revisar]").textContent = "";
   const detalle = li.querySelector("[data-ap-calculo]");
   detalle.innerHTML = detallePrecio(sug, Number(campo.value), previsto, descuento, esc(id));
-  const avisos = avisosPrecio(Number(campo.value), costo, sug, previsto, confirmar);
+  const avisos = avisosPrecio(Number(campo.value), costo, sug, previsto);
   const aviso = $(`ap-w-${id}`), ganancia = li.querySelector("[data-ap-ganancia]");
   aviso.hidden = !avisos.aviso; aviso.textContent = avisos.aviso;
   ganancia.hidden = !avisos.ganancia; ganancia.textContent = avisos.ganancia;
   const btn = li.querySelector("[data-aprobar]");
   if (btn) btn.textContent = textoAprobar(p, Number(campo.value));
   actualizarVistaSpeech(li);
-  return avisos.aviso;
 }
 
 function bloquearPrecio(id, bloqueado) {
@@ -761,7 +769,7 @@ function bloquearPrecio(id, bloqueado) {
   const marca = $(`ap-marca-${id}`);
   if (marca) marca.setAttribute("aria-disabled", String(bloqueado));
   const btn = li.querySelector("[data-aprobar]");
-  if (btn) btn.disabled = bloqueado || !st.prendas.find(p => p.id === id)?.revision_precio?.firma;
+  if (btn) btn.disabled = bloqueado;
 }
 
 async function guardarCampoPrecio(inp, accion) {
@@ -781,7 +789,7 @@ async function guardarCampoPrecio(inp, accion) {
   const valor = accion === "marca" ? inp.checked : vacio ? "" : Number(v);
   if (valor === actual) {
     delete b[accion];
-    return;
+    return true;
   }
   st.guardandoPrecio.add(id);
   bloquearPrecio(id, true);
@@ -807,13 +815,8 @@ async function guardarCampoPrecio(inp, accion) {
   }
 }
 $("lista").addEventListener("change", e => {
-  const { apDesc, apCosto, apMarca, apEstimado } = e.target.dataset;
+  const { apDesc, apCosto, apMarca } = e.target.dataset;
   if (apDesc || apCosto || apMarca) return guardarCampoPrecio(e.target, apDesc ? "descuento" : apCosto ? "costo" : "marca");
-  if (apEstimado) {
-    const b = st.borradores[apEstimado] ||= {};
-    b.estimado = e.target.checked ? $(`ap-p-${apEstimado}`).value : undefined;
-    e.target.closest("li").querySelector("[data-ap-revisar]").textContent = "";
-  }
 });
 $("lista").addEventListener("keydown", e => {
   if ((e.target.dataset.apDesc || e.target.dataset.apCosto) && e.key === "Enter") {
@@ -828,6 +831,10 @@ $("lista").addEventListener("keydown", e => {
 
 /* ---------- acciones ---------- */
 $("lista").addEventListener("click", async e => {
+  if (e.detail > 1 && e.target.closest("[data-foto-main]")) {
+    e.preventDefault();
+    return;
+  }
   const cita = e.target.closest("[data-rev-fuente]");
   if (cita) {
     const enlace = $(cita.dataset.revFuente);
@@ -912,38 +919,24 @@ function enfocarTarjeta(id) {
 async function aprobar(id, btn) {
   const p = st.prendas.find(x => x.id === id);
   if (!p || p.posible_duplicado || st.guardandoPrecio.has(id)) return;
-  const b = st.borradores[id] ||= {};
-  if (b.descuento !== undefined) return guardarCampoPrecio($(`ap-dc-${id}`), "descuento");
-  if (b.costo !== undefined) return guardarCampoPrecio($(`ap-costo-${id}`), "costo");
+  const b = st.borradores[id] || {};
+  if (b.descuento !== undefined && await guardarCampoPrecio($(`ap-dc-${id}`), "descuento") !== true) return;
+  if (b.costo !== undefined && await guardarCampoPrecio($(`ap-costo-${id}`), "costo") !== true) return;
   const dispositivo = dispositivoId();
   if (!dispositivo) { toast("Habilita el almacenamiento de este navegador para registrar la aprobación.", "warning"); return; }
-  const firma = p.revision_precio?.firma;
-  if (!firma) { toast("Busca anuncios vigentes antes de aprobar.", "warning"); return; }
   const val = k => document.querySelector(`[data-ap="${k}"][data-id="${id}"]`)?.value ?? "";
   const titulo = val("titulo").trim(), precio = val("precio").trim();
   if (!titulo) { toast("Escribe el título: qué prenda es, marca y talla.", "warning"); document.querySelector(`[data-ap="titulo"][data-id="${id}"]`).focus(); return; }
   if (!/^\d+$/.test(precio) || +precio < 1 || +precio > 99999) { toast("Escribe el precio en soles, sin decimales, entre 1 y 99 999.", "warning"); document.querySelector(`[data-ap="precio"][data-id="${id}"]`).focus(); return; }
-  const li = btn.closest("li"), revisado = $(`ap-estimado-${id}`);
-  if (revisado && !revisado.checked) {
-    li.querySelector("[data-ap-revisar]").textContent = "Marca la casilla para aprobar este precio.";
-    revisado.focus();
-    return;
-  }
-  const costo = $(`ap-costo-${id}`).value, clave = `${precio}:${costo}`;
-  if ((precioFueraRango(+precio, p.sugerido || {}) || (costo !== "" && +precio <= +costo)) && b.confirmacion !== clave) {
-    b.confirmacion = clave;
-    actualizarPrecioTarjeta(li, true);
-    return;
-  }
   const siguiente = btn.closest("li")?.nextElementSibling?.dataset.id;
   ocupado(btn, true);
   try {
-    const speech = st.borradores[id]?.speech;
-    const { prenda } = await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion"), dispositivo_id: dispositivo, fuentes: firma,
-      ...(speech ? { speech } : {}) });
+    const { speech } = b;
+    const { prenda } = await api(`/api/inventario/${id}`, { accion: "aprobar", titulo, precio, descripcion: val("descripcion"),
+      dispositivo_id: dispositivo, fuentes: p.revision_precio?.firma || "", ...(speech ? { speech } : {}) });
     delete st.borradores[id];
     const hora = new Date().getHours(), fuera = hora < 8 || hora >= 21;
-    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Continúa desde otro celular.`
+    toast(prenda.estado !== "en_cola" ? `Aprobación registrada (${prenda.aprobaciones}/${prenda.aprobaciones_requeridas}). Falta la aprobación del admin.`
       : `Aprobada a ${soles(precio)}. ` + (fuera ? "Sube sola a Marketplace mañana desde las 8:00 a. m."
       : window.PC_APAGADA ? "Subirá a Marketplace cuando tu PC esté prendida." : "Sube sola a Marketplace en unos minutos."), "check-circle",
       { texto: "Deshacer", fn: () => accion(id, "desaprobar").catch(err => toast(err.message, "warning")) });
@@ -975,6 +968,7 @@ function confirmarVendida(id) {
 }
 
 function pintarMercado() {
+  if (!PUBLICAR_PAGE) return;
   $("debates-precio").hidden = !st.prendas.some(p => POR_APROBAR(p) && p.revision_precio?.puede_opinar);
   $("debates-precio").disabled = !!st.publicador;
   const b = $("mercado"), n = st.sinMercado, buscando = st.publicador?.modo === "precios";
@@ -1010,8 +1004,9 @@ async function pedirRevision(btn, id, debate) {
 $("debates-precio").onclick = e => pedirRevision(e.currentTarget, null, true);
 
 $("aplicar").onclick = async () => {
+  if (!confirm(`${$("pend-t").textContent}\n\nSe hace ahora en Facebook Marketplace. Se publican hasta 8 prendas por día.\n\n¿Lo hago?`)) return;
   const b = $("aplicar"); ocupado(b, true);
-  try { await api("/api/aplicar", {}); toast(REMOTO ? "Listo, tu PC aplicará los cambios cuando esté prendida." : "Empezó. Se abre Chrome: no lo cierres hasta que termine."); }
+  try { await api("/api/aplicar", {}); toast(REMOTO ? "Listo, tu PC aplicará los cambios cuando esté prendida." : "Empezó, sin abrir ventanas. No apagues la computadora hasta que termine."); }
   catch (e) { toast(e.message, "warning"); }
   finally { ocupado(b, false); setTimeout(() => cargar(true), 1500); }
 };
@@ -1026,6 +1021,7 @@ $("buscar").oninput = e => {
   if (PUBLICAR_PAGE && st.q.trim()) st.revision = "todas";
   pintar();
 };
+$("ordenar").onchange = e => { st.ordenar = e.target.value; st.tope = TANDA; pintar(); };
 $("revision-filtros").onclick = e => {
   const b = e.target.closest("button[data-revision]");
   if (!b) return;
@@ -1035,10 +1031,12 @@ $("revision-filtros").onclick = e => {
 };
 
 if (PUBLICAR_PAGE) {
-  document.title = "Publicar y confirmar · ModaStore";
+  document.title = "Publicar y confirmar · ModaTexStore";
   $("flujo-publicar").hidden = false;
+  $("resumen-aprobacion").hidden = false;
+  $("control-publicacion").hidden = false;
   $("t-inv").textContent = "Prendas listas para confirmar";
-  $("t-inv").nextElementSibling.textContent = "Revisa la ficha de IA, consulta el precio con sus fuentes y registra las dos aprobaciones antes de publicar.";
+  $("t-inv").nextElementSibling.textContent = "Revisa la foto y la talla, confirma el precio y aprueba. Al aprobar, la prenda pasa a la fila para publicarse.";
   $("buscar").placeholder = "Buscar para confirmar";
   document.querySelectorAll(".nav a").forEach(a => a.removeAttribute("aria-current"));
   document.querySelector('.nav a[href="/publicar"]')?.setAttribute("aria-current", "page");
@@ -1049,6 +1047,7 @@ addEventListener("pagehide", recordar);
 document.addEventListener("visibilitychange", () => { if (document.hidden) recordar(); });
 $("lista").addEventListener("input", recordar);
 cargar(true);
+// Si la anterior sigue en camino no se pide otra: con el servidor lento, cada una descartaba a la anterior y la lista no salía nunca.
 setInterval(() => {
-  if (!document.hidden && !st.guardandoPrecio.size && !$("dlg-vendida").open) cargar();
+  if (!cargando && !document.hidden && !st.guardandoPrecio.size && !$("dlg-vendida").open) cargar();
 }, 8000);

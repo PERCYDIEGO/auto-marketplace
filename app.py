@@ -70,7 +70,10 @@ if nube.remoto():
 CORREOS = {c.strip().lower() for c in os.environ.get("AM_CORREOS", "").split(",") if c.strip()}
 VENDEDORAS = {c.strip().lower() for c in os.environ.get("AM_VENDEDORAS", "").split(",") if c.strip()}
 # Lo que carga la propia pantalla de acceso y la app instalada: no llevan datos.
-LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg", "/manifest.json", "/service-worker.js")
+LIBRES = ("/entrar", "/salir", "/ui/estilo.css", "/ui/tema.js", "/ui/icon.svg",
+          "/ui/iconos.css", "/ui/fuentes/Phosphor.woff2", "/ui/fuentes/Phosphor-Fill.woff2",
+          "/ui/logo.svg", "/ui/icon-180.png", "/ui/icon-192.png", "/ui/icon-512.png",
+          "/ui/instalar.js", "/ui/licares.svg", "/manifest.json", "/service-worker.js")
 RUTAS_VENDEDORA = {
     "GET": {"/vender", "/api/catalogo", "/api/catalogo.pdf", "/ui/<path:archivo>", "/foto/<pid>/<nombre>",
             "/manifest.json", "/service-worker.js", "/salir"},
@@ -144,8 +147,12 @@ def entrar():
         try:
             # Siempre se consulta a Supabase: así el tiempo de respuesta no delata qué correos están permitidos.
             ok = bool(clave) and nube.entrar(correo, clave) == correo and _inicio_sesion(correo) != "/entrar"
-        except nube.ErrorNube:
-            ok, error, codigo = False, "No se pudo conectar. Intenta de nuevo en un momento.", 503
+        except nube.ErrorNube as exc:
+            ok, codigo = False, 503
+            if getattr(exc, "estado", None) in (402, 429):
+                error = "El servicio de datos está limitado por cuota. Intenta más tarde o avisa a Percy."
+            else:
+                error = "No se pudo conectar. Intenta de nuevo en un momento."
         if ok:
             session.clear()
             session.permanent = True
@@ -202,9 +209,7 @@ def _dispositivo_id(cuerpo: dict) -> str:
 
 
 def _falta_aprobaciones(d: dict) -> str:
-    n = len(almacen.aprobaciones(d))
-    return (f"Faltan {almacen.APROBACIONES_REQUERIDAS - n} aprobación(es) desde "
-            "celulares distintos antes de publicar.")
+    return "Falta la aprobación de un admin antes de publicar."
 
 
 # ------------------------------------------------------------------ páginas
@@ -251,12 +256,21 @@ def pagina_vender():
     return resp
 
 
+@app.after_request
+def cabeceras(resp):
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    return resp
+
+
 @app.get("/ui/<path:archivo>")
 def ui(archivo: str):
-    if Path(archivo).suffix.lower() not in {".css", ".js", ".svg", ".png"}:
+    if Path(archivo).suffix.lower() not in {".css", ".js", ".svg", ".png", ".woff2"}:
         abort(404)
     resp = send_from_directory(RAIZ / "ui", archivo)
-    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Cache-Control"] = "public, max-age=31536000" if archivo.endswith(".woff2") else "no-cache"
     return resp
 
 
@@ -453,7 +467,7 @@ def api_crear():
         d = almacen.actualizar(d["id"], lambda x: x.update(precio_manual=True))
     if request.form.get("cola") == "1":
         d = almacen.actualizar(d["id"], lambda x: x.update(
-            detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos."))
+            detalle="Pendiente: requiere una aprobación de admin."))
     return jsonify({"ok": True, "prenda": fichas_ui.resumen(d)})
 
 
@@ -505,7 +519,7 @@ def api_editar(pid: str):
         d = almacen.poner_estado(pid, "borrador", "")
     elif accion == "republicar":
         d = almacen.actualizar(pid, lambda x: x.update(
-            estado="borrador", detalle="Pendiente: requiere 2 aprobaciones desde celulares distintos.",
+            estado="borrador", detalle="Pendiente: requiere una aprobación de admin.",
             aprobaciones=[], aprobado=None, aprobado_por=None))
     else:
         return _error("Acción no válida.")
@@ -532,6 +546,20 @@ def _pendientes_ajuste() -> bool:
                for p in almacen.todas())
 
 
+def _freno_publicar() -> str:
+    """Por qué la cola no puede salir ahora ("" si algo puede salir). Editar un anuncio que ya existe no tiene tope."""
+    cola = [p for p in almacen.todas() if p.get("estado") == "en_cola"]
+    if not cola or _pendientes_ajuste() or any(re.search(r"item/\d+|listing_id=\d+", p.get("url") or "") for p in cola):
+        return ""
+    ritmo = almacen.config().get("ritmo") or {}
+    desde, hasta, tope = (int(ritmo.get(k, v)) for k, v in (("hora_desde", 8), ("hora_hasta", 21), ("tope_diario", 8)))
+    if almacen.publicadas_hoy() >= tope:
+        return f"Hoy ya se subieron {tope}, el máximo por día para cuidar la cuenta. Mañana desde las {desde}:00 pulsa el botón."
+    if not desde <= almacen.ya().hour < hasta:
+        return f"Se publica de {desde}:00 a {hasta}:00. Pulsa el botón en ese horario."
+    return ""
+
+
 @app.get("/api/inventario")
 def api_inventario():
     import precios
@@ -547,7 +575,8 @@ def api_inventario():
         if d.get("estado") in ("borrador", "error"):
             revision = fuentes(d)
             debate = d.get("debate_precio") or {}
-            if revision["firma"] and debate.get("firma") == revision["firma"]:
+            firma_opinion = revision["firma"] or revision.get("firma_opinion", "")
+            if firma_opinion and debate.get("firma") == firma_opinion and len(debate.get("opiniones") or []) == 3:
                 revision["debate"] = debate
             elif debate:
                 revision["debate_viejo"] = debate
@@ -566,7 +595,9 @@ def api_inventario():
             pendientes = importar_drive.pendientes_drive(Path(carpeta_drive))
         except Exception:  # noqa: BLE001 - un fallo al avisar no debe romper el inventario
             pendientes = []
+    salida.sort(key=lambda r: r.get("numero_prenda") or 0, reverse=True)  # más reciente (número mayor) primero
     return jsonify({"ok": True, "prendas": salida, "publicador": corriendo(), "facebook": _sesion_guardada(),
+                    "freno_publicar": _freno_publicar(),
                     "mercado_libre": _sesion_mercado_libre(),
                     "sin_mercado": len(mercado.pendientes(todas)),
                     "descuento": mercado.descuento(),
@@ -606,7 +637,9 @@ def api_debate_precio(pid: str):
         return _error("La prenda debe estar pendiente de aprobación.", 409)
     rev = fuentes(d)
     if not rev["puede_opinar"]:
-        return _error("Hacen falta 3 anuncios vigentes de Marketplace para pedir una opinión.", 409)
+        return _error("No se conoce el tipo de prenda para pedir una opinión.", 409)
+    if nube.remoto():
+        return _error("El debate con las 3 IA corre en la PC de ModaTexStore; ábrelo desde el panel local.", 400)
     if corriendo():
         return _error("Hay una revisión en curso. Espera a que termine.", 409)
     if not _lanzar(["--debate-precio", "--ids", pid]):
@@ -616,6 +649,8 @@ def api_debate_precio(pid: str):
 
 @app.post("/api/precios/debates")
 def api_debate_lote():
+    if nube.remoto():
+        return _error("El debate con las 3 IA corre en la PC de ModaTexStore; ábrelo desde el panel local.", 400)
     if corriendo():
         return _error("Hay una revisión en curso. Espera a que termine.", 409)
     if not _lanzar(["--debate-precio"]):
@@ -636,7 +671,8 @@ def api_catalogo():
     prendas = almacen.todas()
     resp = jsonify({"ok": True, "prendas": [catalogo.tarjeta(d) for d in prendas if catalogo.vendible(d)],
                     "vendidas": [catalogo.tarjeta(d) for d in prendas if catalogo.vendida_reciente(d)],
-                    "rol": rol, "remoto": remoto})
+                    "rol": rol, "remoto": remoto,
+                    "whatsapp": (almacen.config().get("vendedor") or {}).get("whatsapp") or ""})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -645,20 +681,12 @@ def api_catalogo():
 def api_catalogo_pdf():
     seleccion = request.args.get("ids")
     ids = {pid.strip() for pid in seleccion.split(",")} if seleccion is not None else None
-    prendas = [d for d in almacen.todas() if catalogo.vendible(d) and (ids is None or d["id"] in ids)]
-    cfg = almacen.config()
-    marca = str(cfg.get("marca") or "").strip()
-    vendedor = cfg.get("vendedor") or {}
-    contacto = " · ".join(filter(None, (str(vendedor.get(campo) or "").strip()
-                                        for campo in ("whatsapp", "zona"))))
     try:
-        pdf, omitidas = catalogo_pdf.generar(prendas, marca, contacto)
+        pdf, omitidas, nombre = catalogo_pdf.actual(ids)
     except ValueError as e:
         resp, codigo = _error(str(e), 422)
         resp.headers["Cache-Control"] = "no-store"
         return resp, codigo
-    marca_archivo = re.sub(r"[^a-z0-9]", "", marca.lower())
-    nombre = f"catalogo-{marca_archivo}.pdf" if marca_archivo else "catalogo.pdf"
     resp = send_file(BytesIO(pdf), mimetype="application/pdf", as_attachment=True, download_name=nombre)
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Omitidas"] = str(omitidas)
@@ -735,12 +763,17 @@ def _titulo_unico(d: dict, titulo: str, otras: list[dict]) -> str:
     return con_codigo if repetido else titulo
 
 
-def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
-    """Valida y registra la aprobación dentro del candado de la ficha."""
+def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict], correo: str | None = None) -> None:
+    """Valida y registra la aprobación de un admin dentro del candado de la ficha.
+
+    Con una sola aprobación, quien aprueba tiene que ser admin (correo en CORREOS).
+    """
     if d.get("estado") not in ("borrador", "error"):
-        raise RechazoAprobacion("Esta prenda ya fue aprobada.")
+        raise RechazoAprobacion("Esta prenda ya fue aprobada.", 409)
     if d.get("posible_duplicado"):
         raise RechazoAprobacion("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
+    if nube.remoto() and (not correo or correo.lower() not in CORREOS):
+        raise RechazoAprobacion("Solo un admin puede aprobar. Ingresa con tu cuenta de administrador.", 403)
     v = cuerpo.get("precio")
     if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit())):
         raise RechazoAprobacion("Escribe el precio en soles, solo números enteros.")
@@ -769,15 +802,10 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
         raise RechazoAprobacion("Esta aprobación necesita el identificador del celular. Recarga la página.", 400)
     from revision_precio import fuentes
     rev = fuentes(d)
-    firma = rev["firma"]
-    if not firma:
-        raise RechazoAprobacion("Busca anuncios vigentes antes de aprobar el precio.", 409)
-    if firma != cuerpo.get("fuentes") or fuentes({**d, "ficha": f})["firma"] != firma:
-        raise RechazoAprobacion("Los anuncios o la prenda cambiaron. Vuelve a revisar antes de aprobar.", 409)
-    actuales = almacen.aprobaciones(d, f)
-    if any(str(x.get("dispositivo_id")) == dispositivo for x in actuales):
-        raise RechazoAprobacion("Este celular ya aprobó esta prenda. Falta otro celular distinto.", 409)
-    aprobacion = {"dispositivo_id": dispositivo, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f), "fuentes": firma}
+    # Volvió a «Por aprobar» con su aprobación vieja: la nueva del mismo equipo la reemplaza (no suma ni se rechaza).
+    actuales = [x for x in almacen.aprobaciones(d, f) if str(x.get("dispositivo_id")) != dispositivo]
+    aprobacion = {"dispositivo_id": dispositivo, "fecha": almacen.ahora(), "huella": almacen.huella_ficha(f),
+                  "fuentes": rev["firma"], "admin": True, "correo": correo}
     if rev["estimado"]:
         aprobacion["estimado"] = True
     if "speech" in cuerpo:
@@ -791,9 +819,9 @@ def _registrar_aprobacion(d: dict, cuerpo: dict, otras: list[dict]) -> None:
              aprobado=almacen.ahora() if completa else None,
              aprobado_por=[a["dispositivo_id"] for a in nuevas] if completa else None)
     if completa:
-        d.update(estado="en_cola", detalle="Aprobada por 2 celulares distintos")
+        d.update(estado="en_cola", detalle="Aprobada por un admin")
     else:
-        d["detalle"] = f"Aprobación 1 de {almacen.APROBACIONES_REQUERIDAS}: falta otro celular."
+        d["detalle"] = "Falta que un admin apruebe."
 
 
 @app.post("/api/inventario/<pid>")
@@ -865,7 +893,7 @@ def api_inventario_accion(pid: str):
             else:
                 actual["duplicado_descartado"] = duplicado["titulo"]
                 if almacen.puede_publicar(actual):
-                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por 2 celulares distintos")
+                    almacen.cambiar_estado(actual, "en_cola", "Aprobada por un admin")
                 else:
                     almacen.cambiar_estado(actual, "borrador", "por aprobar")
 
@@ -886,7 +914,8 @@ def api_inventario_accion(pid: str):
     elif accion == "aprobar":
         try:
             otras = [p for p in almacen.todas() if p["id"] != pid and p.get("estado") != "descartado"]
-            d = almacen.actualizar(pid, lambda actual: _registrar_aprobacion(actual, cuerpo, otras))
+            d = almacen.actualizar(pid, lambda actual: _registrar_aprobacion(
+                actual, cuerpo, otras, session.get("correo")))
         except RechazoAprobacion as exc:
             return _error(str(exc), exc.codigo)
     elif accion == "speech":
@@ -954,11 +983,13 @@ def api_inventario_accion(pid: str):
 
 @app.post("/api/aplicar")
 def api_aplicar():
-    """Aplica ya en Marketplace lo pendiente (vendidas, precios y la cola) sin esperar la tarea de 15 min."""
+    """Aplica ya en Marketplace lo pendiente (vendidas, precios y la cola). Si la cola no puede salir hoy, dice por qué."""
     if corriendo():
         return _error("El publicador ya está trabajando. Lo pendiente entra en esta misma vuelta o en la siguiente.", 409)
     if not _pendientes_ajuste() and not any(p.get("estado") == "en_cola" for p in almacen.todas()):
         return _error("No hay nada pendiente: Marketplace ya está al día.")
+    if freno := _freno_publicar():
+        return _error(freno, 409)
     _lanzar([])
     return jsonify({"ok": True, "en_pc": nube.remoto()})
 
@@ -1046,8 +1077,9 @@ def api_publicar():
         if prenda and prenda.get("posible_duplicado"):
             return _error("Confirma primero si el anuncio con el mismo título es de esta prenda.", 409)
         if not prenda or not almacen.puede_publicar(prenda):
-            return _error("La revisión en Facebook requiere un precio con fuentes y dos aprobaciones.", 409)
-    if not _lanzar(args, consola=True):
+            return _error("La revisión en Facebook requiere la aprobación de un admin.", 409)
+    # Publicar en Facebook va sin ventanas; iniciar sesión, revisar y Mercado Libre sí muestran la suya.
+    if not _lanzar(args, consola=marketplace != "facebook" or modo in ("login", "revisar")):
         return _error("No se pudo solicitar la operación a la PC.", 503)
     return jsonify({"ok": True, "en_pc": nube.remoto()})
 
@@ -1171,6 +1203,18 @@ def api_mensajes():
     msj.reparar_atascados(bool(corriendo()))
     datos = msj.para_pagina(almacen.config())
     return jsonify({"ok": True, **datos, "publicador": corriendo(), "cada_minutos": msj.CADA_MINUTOS})
+
+
+@app.post("/api/mensajes/auto")
+def api_mensajes_auto():
+    """Guarda (y prende o apaga) la respuesta automática a los compradores."""
+    import mensajes as msj
+    cuerpo = request.get_json(silent=True) or {}
+    try:
+        auto = msj.guardar_auto(cuerpo.get("activa") is True, str(cuerpo.get("texto") or ""), cuerpo.get("catalogo") is True)
+    except ValueError as exc:
+        return _error(str(exc))
+    return jsonify({"ok": True, "auto": auto})
 
 
 @app.get("/api/mensajes/resumen")

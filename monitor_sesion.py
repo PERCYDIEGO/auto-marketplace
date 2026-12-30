@@ -60,7 +60,10 @@ def _perfil_registrado(cid: str, reg: dict) -> Path | None:
     return None
 
 
-def cuentas(timeout: float = 5.0) -> list[dict]:
+MONITOR_CALLADO = "El monitor no respondió a tiempo."
+
+
+def cuentas(timeout: float = 20.0) -> list[dict]:  # con la PC cargada el monitor tarda 8-18 s
     """Lista cuentas Facebook que expone el monitor y su estado de sesión."""
     try:
         req = Request(f"{BASE}/api/mapa", headers={"User-Agent": "auto-marketplace"})
@@ -100,7 +103,7 @@ def estado(config: dict, cuentas_monitor: list[dict] | None = None) -> dict:
         c = por_id.get(cid) or por_id.get(canonical)
         if not c:
             return {"activo": True, "cuenta": cid, "disponible": False, "automatica": False,
-                    "texto": "El monitor no responde o no conoce esta cuenta"}
+                    "texto": "El monitor no conoce esta cuenta." if filas else MONITOR_CALLADO}
         return dict(_estado_cuenta(cid, c, reg), automatica=False)
 
     disponibles = []

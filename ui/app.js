@@ -279,30 +279,30 @@ function faltante(enfocar, cola = false) {
   return msg;
 }
 async function guardar(cola) {
-  if (st.quitanda) return;
+  if (st.quitanda || st.guardando) return;
   if (faltante(true, cola)) return;
   const btn = cola ? $("a-cola") : $("a-borrador");
-  ocupado(btn, true);
+  st.guardando = true; ocupado(btn, true);
   try {
     await st.subida_pendiente;
     let guardada = null;
     if (st.editando) {
       guardada = (await api(`/api/prendas/${st.editando.id}`, { accion: "ficha", ficha: fichaActual(), fotos_rol: st.fotos_rol })).prenda;
-      toast(cola ? "Cambios guardados. Necesita 2 aprobaciones desde celulares distintos." : "Cambios guardados.");
+      toast(cola ? "Cambios guardados. Falta aprobarlos." : "Cambios guardados.");
     } else if (st.captura_id) {
       guardada = (await api("/api/prendas/" + st.captura_id, { accion: "ficha", ficha: fichaActual(), fotos_rol: st.fotos_rol })).prenda;
-      toast(cola ? "Fotos cargadas y borrador guardado. Apruébalo desde 2 celulares distintos." : "Fotos cargadas y borrador guardado.");
+      toast(cola ? "Fotos cargadas y borrador guardado. Falta aprobarlo." : "Fotos cargadas y borrador guardado.");
     } else {
       const fd = new FormData();
       st.fotos.forEach(f => fd.append("fotos", f.file));
       fd.append("fotos_rol", JSON.stringify(st.fotos_rol));
       fd.append("descripcion", $("desc").value.trim());
       fd.append("ficha", JSON.stringify(fichaActual()));
-      // Sin precio manual siempre se guarda como borrador; el precio se
-      // valida en Inventario con anuncios comparables antes de aprobar.
+      // Sin precio manual siempre se guarda como borrador; un admin
+      // revisa el precio en Publicar antes de aprobar.
       fd.append("cola", cola && Number(fichaActual().precio) > 0 ? "1" : "0");
       guardada = (await api("/api/prendas", fd)).prenda;
-      toast(cola ? "Borrador guardado. Necesita 2 aprobaciones desde celulares distintos antes de publicar." : "Borrador guardado.");
+      toast(cola ? "Borrador guardado. Falta aprobarlo para publicar." : "Borrador guardado.");
     }
     limpiar();
     if (guardada?.id) {
@@ -311,7 +311,7 @@ async function guardar(cola) {
     }
     await cargar();
   } catch (e) { toast(e.message, "warning-circle", true); }
-  finally { ocupado(btn, false); }
+  finally { st.guardando = false; ocupado(btn, false); }
 }
 function limpiar() {
   clearTimeout(timer); seq++;  // descarta una ficha que aún esté generándose
@@ -406,7 +406,7 @@ if (listaAntigua) listaAntigua.onclick = async e => {
       const mpNombre = marketplace === "facebook" ? "Facebook Marketplace" : "MercadoLibre";
       if (!confirm(`¿Publicar «${p.ficha.titulo}» en ${mpNombre} ahora?`)) return;
       await api("/api/publicar", { marketplace, modo: "ids", ids: [p.id] });
-      toast(REMOTO ? `Listo, se lo pasé a tu PC. Se publicará en ${mpNombre} cuando esté prendida.` : `Publicando en ${mpNombre} en otra ventana. No la cierres.`, "paper-plane-tilt", true); }
+      toast(REMOTO ? `Listo, se lo pasé a tu PC. Se publicará en ${mpNombre} cuando esté prendida.` : (marketplace === "facebook" ? "Publicando en Facebook Marketplace, sin abrir ventanas. Puedes seguir usando la PC." : `Publicando en ${mpNombre} en otra ventana. No la cierres.`), "paper-plane-tilt", true); }
     cargar();
   } catch (err) { toast(err.message, "warning-circle", true); }
   finally { ocupado(b, false); }
@@ -424,7 +424,7 @@ if (publicarColaAntiguo) publicarColaAntiguo.onclick = async () => {
   ocupado(publicarColaAntiguo, true);
   try {
     await api("/api/publicar", { marketplace, modo: "cola" });
-    toast(REMOTO ? `Listo, se lo pasé a tu PC. Publicará la cola en ${mpNombre} cuando esté prendida.` : `Publicando en ${mpNombre} en otra ventana. No la cierres.`, "paper-plane-tilt", true); cargar(); }
+    toast(REMOTO ? `Listo, se lo pasé a tu PC. Publicará la cola en ${mpNombre} cuando esté prendida.` : (marketplace === "facebook" ? "Publicando en Facebook Marketplace, sin abrir ventanas. Puedes seguir usando la PC." : `Publicando en ${mpNombre} en otra ventana. No la cierres.`), "paper-plane-tilt", true); cargar(); }
   catch (e) { toast(e.message, "warning-circle", true); }
   finally { ocupado(publicarColaAntiguo, false); }
 };

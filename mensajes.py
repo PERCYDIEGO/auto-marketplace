@@ -3,7 +3,8 @@
 Facebook no tiene API para el Messenger de una cuenta personal, así que el bot (con Chrome oculto)
 abre la bandeja de VENTA de Marketplace (solo conversaciones de tus prendas, nunca tus chats
 personales), lee cada conversación y envía las respuestas que TÚ escribiste en la página.
-Nada se envía solo: cada respuesta sale de un «Enviar» tuyo, una sola vez.
+Solo sale lo que TÚ escribiste: con «Enviar», o el mensaje de la respuesta automática si la activaste
+(una vez por conversación y solo a mensajes que llegan después de activarla).
 
 Archivos (carpeta mensajes/, fuera de git):
   conversaciones.json  {clave: {comprador, titulo, vista, hora, mensajes: [...], leido_en, ...}}
@@ -21,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import almacen
@@ -35,6 +36,15 @@ ESTADO = CARPETA / "estado.json"
 CADA_MINUTOS = 10          # revisión automática mientras la página Mensajes está abierta
 VENCE_HORAS = 12           # una respuesta que no se pudo enviar en 12 h ya no se envía (quedó vieja)
 MAX_TEXTO = 1000
+# {nombre} y {prenda} se cambian al enviar. Emojis de un solo código: se escriben tecla por tecla en Facebook.
+TEXTO_AUTO = ("¡Hola, {nombre}! 👋 Qué gusto que nos escribas 😊\n"
+              "¡Qué buen ojo! 😍 Preguntaste por: {prenda}\n\n"
+              "📲 Escríbenos al WhatsApp 924426606 y ahí mismo te confirmamos disponibilidad, talla y envío. "
+              "Atendemos solo por ese medio.\n\n"
+              "👗 Te dejamos nuestro catálogo actualizado en PDF para que elijas tus favoritas.\n\n"
+              "🎥 ¡Y acompáñanos en nuestro live de TikTok! Todos los días desde las 6 pm:\n"
+              "https://www.tiktok.com/@modatex_store\n\n"
+              "¡Te esperamos! 💖 ModaTexStore")
 if not almacen.nube.activa():  # en la nube los .json van a Supabase (en Vercel el disco es de solo lectura)
     CARPETA.mkdir(exist_ok=True)
 
@@ -65,6 +75,54 @@ def leer_etiquetas(etiquetas: list[str]) -> list[dict]:
     return salida
 
 
+_MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+_DIAS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+_HORA_FILA = re.compile(r"\d{1,2}:\d{2}|\d{1,2}/\d{1,2}/\d{4}|\d{1,2} de [a-z]{3}|ayer$|(?:" + "|".join(_DIAS) + r")[a-záé]*\.?$", re.I)
+
+
+def fecha_de(cuando: str, leido: datetime | None = None) -> str:
+    """«29 de noviembre de 2026, 3:12 pm», «jueves 22:09» u «8:04 pm» → fecha ISO. Sin día escrito hace falta
+    saber cuándo se leyó; si no, ''."""
+    t = " ".join((cuando or "").lower().replace(".", "").split())
+    h = re.search(r"(\d{1,2}):(\d{2})(?: ?([ap]) ?m)?$", t)
+    if not h:
+        return ""
+    hora = int(h[1]) % 12 + (12 if h[3] == "p" else 0) if h[3] else int(h[1])
+    dia = re.match(r"(\d{1,2}) de ([a-z]{3})[a-z]* de (\d{4})", t)
+    antes = t[:h.start()].strip(" ,")
+    try:
+        if dia:
+            return datetime(int(dia[3]), _MESES.index(dia[2]) + 1, int(dia[1]), hora, int(h[2])).isoformat()
+        if leido is None or (antes and antes[:3] not in _DIAS):
+            return ""
+        f = leido.replace(hour=hora, minute=int(h[2]), second=0, microsecond=0, tzinfo=None)
+        if antes:
+            f -= timedelta(days=(f.weekday() - _DIAS.index(antes[:3])) % 7 or 7)
+        elif f > leido.replace(tzinfo=None):
+            f -= timedelta(days=1)
+        return f.isoformat()
+    except ValueError:
+        return ""
+
+
+def fecha_de_fila(hora: str, visto: str) -> str:
+    """Hora de la bandeja («1:44 pm», «22 de nov», «21/12/2023») → ISO, solo con el día si Facebook no da más."""
+    leido = datetime.fromisoformat(visto) if visto else None
+    if f := fecha_de(hora, leido):
+        return f
+    n = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})$", hora or "")
+    d = re.match(r"(\d{1,2}) de ([a-z]{3})", (hora or "").lower())
+    try:
+        if n:
+            return date(int(n[3]), int(n[2]), int(n[1])).isoformat()
+        if d and leido:
+            f = date(leido.year, _MESES.index(d[2]) + 1, int(d[1]))
+            return (f if f <= leido.date() else f.replace(year=f.year - 1)).isoformat()
+    except ValueError:
+        pass
+    return ""
+
+
 def leer_fila(texto: str) -> dict | None:
     """Fila de la bandeja «Karla /   / · Casaca Zara · talla M / Hola… / 7:22 am» → {comprador, titulo, vista, hora}."""
     lineas = [x.strip() for x in (texto or "").replace("\xa0", " ").split("\n")]
@@ -80,7 +138,8 @@ def leer_fila(texto: str) -> dict | None:
     titulo = lineas[i].lstrip("· ").strip()
     resto = lineas[i + 1:]
     vista = resto[0] if resto else ""
-    hora = resto[1] if len(resto) > 1 else ""
+    # Entre la vista y la hora Facebook puede poner otra línea («Enviaste una foto.»).
+    hora = next((x for x in reversed(resto[1:]) if _HORA_FILA.match(x)), "")
     return {"comprador": comprador, "titulo": titulo, "vista": vista, "hora": hora}
 
 
@@ -146,6 +205,8 @@ def guardar_lectura(fila: dict, k: str, etiquetas: list[str]) -> None:
 def guardar_mensajes(k: str, mensajes: list[dict], firma: str = "") -> None:
     if not mensajes and not firma:
         return
+    leido = almacen.ya()
+    mensajes = [{**m, "fecha": fecha_de(m.get("cuando", ""), leido)} for m in mensajes]
     with almacen.candado(CONVERSACIONES):
         todas = conversaciones()
         c = todas.get(k)
@@ -158,7 +219,7 @@ def guardar_mensajes(k: str, mensajes: list[dict], firma: str = "") -> None:
             par = lambda xs: [(m["de"], m["texto"]) for m in xs]  # noqa: E731
             solape = next((n for n in range(min(len(antes), len(mensajes)), 0, -1)
                            if par(antes[-n:]) == par(mensajes[:n])), 0)
-            mensajes = antes + mensajes[solape:]
+            mensajes = antes[:len(antes) - solape] + mensajes  # lo repetido se queda con la fecha recién leída
         if not mensajes:
             mensajes = antes
         nuevos = len(mensajes) - len(antes)
@@ -191,7 +252,7 @@ def sin_leer(c: dict) -> bool:
 
 
 # ------------------------------------------------------------------ cola de envío
-def encolar(k: str, texto: str) -> dict:
+def encolar(k: str, texto: str, **extra) -> dict:
     texto = re.sub(r"[ \t]+", " ", (texto or "").strip())[:MAX_TEXTO]
     if not texto:
         raise ValueError("Escribe la respuesta.")
@@ -199,7 +260,7 @@ def encolar(k: str, texto: str) -> dict:
     if c is None:
         raise ValueError("No encuentro esa conversación.")
     item = {"id": uuid.uuid4().hex[:10], "clave": k, "texto": texto, "estado": "pendiente", "creado": _ahora(), "detalle": "",
-            "mios": sum(1 for m in c["mensajes"] if m["yo"]) if c.get("mensajes") else None}
+            "mios": sum(1 for m in c["mensajes"] if m["yo"]) if c.get("mensajes") else None, **extra}
     with almacen.candado(SALIDA):
         cola = salida()
         # La misma respuesta dos veces seguidas (doble toque, Ctrl+Enter repetido) se encola una sola vez.
@@ -233,7 +294,8 @@ def descartar(item_id: str) -> bool:
 
 
 def _igual(a: str, b: str) -> bool:
-    return " ".join(a.split()) == " ".join(b.split())
+    """Mismas letras y números: Facebook cambia los saltos de línea y los emojis al mostrar el mensaje."""
+    return re.sub(r"\W", "", a) == re.sub(r"\W", "", b)
 
 
 def _veces(k: str, texto: str) -> int:
@@ -326,6 +388,89 @@ def toca_enviar() -> bool:
     return empezo < limite or any(x["creado"] >= empezo for x in cola)
 
 
+# ------------------------------------------------------------------ respuesta automática
+def auto_de(cfg: dict) -> dict:
+    a = cfg.get("respuesta_auto") or {}
+    return {"activa": bool(a.get("activa")), "texto": a.get("texto") or TEXTO_AUTO,
+            "catalogo": bool(a.get("catalogo", True)), "desde": a.get("desde") or ""}
+
+
+def guardar_auto(activa: bool, texto: str, catalogo: bool) -> dict:
+    texto = (texto or "").replace("\r\n", "\n").strip()
+    if not texto:
+        raise ValueError("Escribe el mensaje automático.")
+    if len(texto) > MAX_TEXTO:
+        raise ValueError(f"El mensaje automático puede tener hasta {MAX_TEXTO} letras.")
+
+    def cambio(c: dict) -> None:
+        antes = auto_de(c)
+        c["respuesta_auto"] = {"activa": activa, "texto": texto, "catalogo": catalogo,
+                               "desde": antes["desde"] if antes["activa"] and activa else _ahora()}
+    cfg = almacen.guardar_config(cambio)
+    if not activa:
+        for x in salida():
+            if x.get("auto"):
+                cancelar(x["id"])
+    return auto_de(cfg)
+
+
+def nombre_prenda(titulo: str, prenda: dict | None = None) -> str:
+    """«Vestido para mujer marca Zara»: sin talla ni código. La marca sale del título o, si no la dice, de lo leído
+    en la foto y, si ahí no se leyó, de la anotada en la prenda. Si no hay ninguna, no se menciona."""
+    import mercado
+    import precios
+    nombre, p = titulo.split(" · ")[0].strip(), prenda or {}
+    if re.search(r"\bmarca\b", nombre, re.I):
+        return nombre
+    for patron, _, _ in precios.MARCAS:
+        if re.search(patron, nombre, re.I):
+            return re.sub(patron, r"marca \1", nombre, count=1, flags=re.I)
+    ficha = p.get("ficha") or {}
+    if (ficha.get("titulo") or "").strip().lower() != titulo.strip().lower():
+        return nombre  # solo se parece: su marca puede no ser la de esta prenda
+    leida = next((m.group(1) for patron, _, _ in precios.MARCAS
+                  if (m := re.search(patron, str(p.get("texto_foto") or ""), re.I))), "")
+    marca = leida or mercado.marca_de(p)
+    return f"{nombre} marca " + marca.title().replace("'S", "'s") if marca else nombre
+
+
+def personalizar(texto: str, comprador: str, prenda: str) -> str:
+    """Pone el primer nombre del comprador y la prenda (ver nombre_prenda). Sin nombre queda «¡Hola!»."""
+    nombre = (comprador or "").split(" ")[0]
+    if not nombre or _sin_tildes(comprador.lower()).startswith(("usuario", "comprador", "facebook")):
+        nombre, texto = "", texto.replace(", {nombre}", "").replace(" {nombre}", "")
+    return texto.replace("{nombre}", nombre).replace("{prenda}", prenda)[:MAX_TEXTO]
+
+
+def encolar_autos(claves: set[str], cfg: dict) -> int:
+    """Encola el mensaje automático en los chats de esas claves que lo necesitan: de una prenda nuestra, con un mensaje
+    del comprador posterior a la activación, sin respuesta, y UNA sola vez por conversación."""
+    a = auto_de(cfg)
+    if not a["activa"]:
+        return 0
+    ocupadas = {x["clave"] for x in salida() if x["estado"] in ("pendiente", "enviando", "sin_confirmar")}
+    prendas, n = None, 0
+    for k, c in conversaciones().items():
+        if k not in claves or k in ocupadas or c.get("auto_en") or not por_responder(c):
+            continue
+        # Sin fecha no se sabe si es nuevo: no se arriesga a escribirle a un chat viejo.
+        if not a["desde"] or (c["mensajes"][-1].get("fecha") or "")[:16] < a["desde"][:16]:
+            continue
+        if any(m["yo"] for m in c["mensajes"]):
+            continue  # ya lo estás atendiendo tú
+        prendas = almacen.todas() if prendas is None else prendas
+        prenda = prenda_de(c["titulo"], prendas)
+        if prenda is None:
+            continue
+        with almacen.candado(CONVERSACIONES):  # se marca antes de encolar: si algo se corta, nunca sale dos veces
+            todas = conversaciones()
+            todas[k]["auto_en"] = _ahora()
+            _guardar(CONVERSACIONES, todas)
+        encolar(k, personalizar(a["texto"], c.get("comprador") or "", nombre_prenda(c["titulo"], prenda)), auto=True, catalogo=a["catalogo"])
+        n += 1
+    return n
+
+
 # ------------------------------------------------------------------ prenda y respuestas sugeridas
 def prenda_de(titulo: str, prendas: list[dict] | None = None) -> dict | None:
     t = _sin_tildes((titulo or "").lower()).strip()
@@ -411,19 +556,25 @@ def para_pagina(cfg: dict) -> dict:
         p = prenda_de(c.get("titulo", ""), prendas)
         foto = ""
         if p:
-            fotos = almacen.fotos(p["id"])
-            foto = f"/foto/{p['id']}/{fotos[0].name}" if fotos else ""
+            fotos = p.get("fotos") or []  # ya vienen en la prenda: almacen.fotos() consulta la nube una vez por chat
+            foto = f"/foto/{p['id']}/{fotos[0]}" if fotos else ""
         envios = [x for x in cola if x["clave"] == k and x["estado"] != "enviado"]
-        convs.append({"clave": k, "comprador": c.get("comprador", ""), "titulo": c.get("titulo", ""),
-                      "vista": c.get("vista", ""), "hora": c.get("hora", ""), "mensajes": c.get("mensajes") or [],
+        mensajes = [{**m, "fecha": m.get("fecha") or fecha_de(m.get("cuando", ""))} for m in c.get("mensajes") or []]
+        if mensajes and not mensajes[-1]["fecha"] and c.get("leido_en"):  # el último siempre es de la última lectura
+            mensajes[-1]["fecha"] = fecha_de(mensajes[-1].get("cuando", ""), datetime.fromisoformat(c["leido_en"]))
+        fecha = max([mensajes[-1]["fecha"] if mensajes else "", fecha_de_fila(c.get("hora", ""), c.get("visto_en") or ""),
+                     *(x["creado"][:19] for x in envios if x["estado"] in ("pendiente", "enviando"))])
+        convs.append({"clave": k, "comprador": c.get("comprador", ""), "titulo": c.get("titulo", ""), "nombre_prenda": nombre_prenda(c.get("titulo", ""), p),
+                      "vista": c.get("vista", ""), "hora": c.get("hora", ""), "fecha": fecha, "mensajes": mensajes,
                       "por_responder": por_responder(c), "sin_leer": sin_leer(c), "nuevo_en": c.get("nuevo_en") or "",
                       "visto_en": c.get("visto_en") or "", "foto": foto, "orden": int(c.get("orden") or 0),
                       "prenda": {"id": p["id"], "precio": (p.get("ficha") or {}).get("precio"), "estado": p.get("estado"),
                                  "url": p.get("url") or ""} if p else None,
                       "envios": envios, "rapidas": rapidas(p, cfg), "sugerida": sugerir(c, p, cfg)})
-    # Primero las que esperan tu respuesta; dentro, en el orden de la bandeja de Facebook (la más reciente arriba).
-    convs.sort(key=lambda x: (not x["por_responder"], x["orden"]))
-    return {"conversaciones": convs, "estado": estado(),
+    # Como cualquier chat: el último mensaje más reciente arriba. Sin fecha conocida vale cuándo se vio, para no esconderlo.
+    convs.sort(key=lambda x: x["orden"])
+    convs.sort(key=lambda x: x["fecha"] or x["visto_en"], reverse=True)
+    return {"conversaciones": convs, "estado": estado(), "auto": auto_de(cfg),
             "sin_leer": sum(1 for x in convs if x["sin_leer"]), "por_responder": sum(1 for x in convs if x["por_responder"])}
 
 

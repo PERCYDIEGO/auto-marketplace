@@ -7,6 +7,7 @@ const soles = p => "S/\u00a0" + Number(p.precio).toLocaleString("es-PE");
 const titulo = p => p.titulo || "Prenda";
 const tallas = p => (p.talla || "").split(",").map(t => t.trim()).filter(Boolean);
 const hash = id => "#" + encodeURIComponent(id);
+const faltan = p => Math.max(0, (p.aprobaciones || 0) - 1);
 const ordenar = new Intl.Collator("es-PE", { numeric: true, sensitivity: "base" }).compare;
 const st = { prendas: [], vendidas: [], cargado: false, firma: "", ficha: null, foto: 0, ventas: new Set() };
 const cliente = $("clienta");
@@ -73,7 +74,10 @@ function pintarLista() {
   if (contenido === st.grid) return;
   const foco = document.activeElement?.dataset.vdId;
   st.grid = contenido;
+  const fotos = new Map([...$("cuadricula").querySelectorAll("img")].filter(i => i.complete && i.naturalWidth).map(i => [i.getAttribute("src"), i]));
   $("cuadricula").innerHTML = contenido;
+  // Las fotos ya vistas se reutilizan: al filtrar no vuelven a quedar en gris.
+  for (const img of $("cuadricula").querySelectorAll("img")) { const lista = fotos.get(img.getAttribute("src")); if (lista) img.replaceWith(lista); }
   if (foco) enfocarLista(foco);
 }
 
@@ -242,6 +246,7 @@ function sincronizar() {
     <div class="vd-carrusel"${p.fotos.length > 1 ? "" : " hidden"}><button class="btn" type="button" id="vd-foto-anterior" aria-label="Foto anterior">‹</button>
       <span id="vd-foto-contador" aria-live="polite"></span><button class="btn" type="button" id="vd-foto-siguiente" aria-label="Foto siguiente">›</button></div></div>
     <div class="vd-informacion"><p class="vd-precio">${esc(soles(p))}</p>
+      ${faltan(p) ? `<p class="vd-faltan" role="status">Falta ${faltan(p)} aprobación${faltan(p) === 1 ? "" : "es"} de otro celular${p.aprobaciones ? " para poder publicar" : ""}.</p>` : ""}
       <p class="vd-meta">${esc([p.talla && "Talla " + p.talla, p.condicion].filter(Boolean).join(" · "))}</p>
       <h2 id="vd-titulo-ficha" tabindex="-1">${esc(titulo(p))}</h2>
       <p class="hint">Consulta antes de rebajar</p>

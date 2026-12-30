@@ -1,0 +1,104 @@
+{
+  "id": "20261112-132020-fd226d",
+  "url": "https://www.facebook.com/marketplace/item/1536711178510492",
+  "ficha": {
+    "estado": "Nuevo",
+    "fuente": [
+      {
+        "url": "https://drive.google.com/file/d/",
+        "titulo": "Drive: prenda_1_100"
+      }
+    ],
+    "precio": 118,
+    "titulo": "Casaca acolchada corta Zara rosada para mujer · talla M",
+    "categoria": "Ropa y calzado de mujer",
+    "etiquetas": [
+      "casaca",
+      "casaca mujer",
+      "casaca acolchada",
+      "casaca corta",
+      "casaca zara",
+      "zara",
+      "rosado",
+      "fucsia",
+      "ropa lima"
+    ],
+    "descripcion": "Casaca acolchada corta Zara, color rosado fucsia, nueva con etiqueta.\nCorte crop, cuello camisero, cierre con broches a presión, dos bolsillos grandes al frente y puños con broche. Livianita y abrigadora.\n\n📏 Talla: M\n🎨 Color: rosado fucsia\n💲 Precio: S/ 118\n\nEscríbenos por aquí o por WhatsApp y te respondemos al toque.",
+    "disponibilidad": "Artículo único"
+  },
+  "fotos": [
+    "02.jpg",
+    "03.jpg",
+    "01.jpg"
+  ],
+  "creado": "2026-11-12T13:20:20",
+  "estado": "borrador",
+  "origen": "drive:prenda_1_100",
+  "detalle": "por aprobar",
+  "precios": [
+    {
+      "a": 115,
+      "de": 100,
+      "fecha": "2026-11-17T08:20:39",
+      "fuente": "inventario"
+    },
+    {
+      "a": 118,
+      "de": 115,
+      "fecha": "2026-12-26T20:05:02",
+      "fuente": "inventario"
+    }
+  ],
+  "vendido": null,
+  "aprobado": "2026-12-26T21:37:37.802560",
+  "intentos": [
+    {
+      "fecha": "2026-11-12T20:35:36",
+      "estado": "publicado",
+      "detalle": "publicado en Marketplace"
+    },
+    {
+      "fecha": "2026-11-12T22:37:57",
+      "estado": "publicado",
+      "detalle": "sigue en Marketplace"
+    },
+    {
+      "fecha": "2026-11-12T22:43:27",
+      "estado": "publicado",
+      "detalle": "sigue en Marketplace"
+    }
+  ],
+  "fotos_rol": [
+    "portada",
+    "panoramica",
+    "etiqueta"
+  ],
+  "publicado": "2026-11-12T20:35:36",
+  "actualizado": "2026-12-26T20:32:33",
+  "aprobaciones": [
+    {
+      "dispositivo_id": "admin_local",
+      "fecha": "2026-12-26T21:37:37.802560",
+      "huella": "b5cc193d594ce95a",
+      "fuentes": "",
+      "admin": true,
+      "correo": "admin@localhost"
+    }
+  ],
+  "aprobado_por": [
+    "admin_local"
+  ],
+  "codigo_prenda": "Prenda 001",
+  "estado_previo": "publicado",
+  "numero_prenda": 1,
+  "precio_manual": true,
+  "sugerido_manual": {
+    "max": 120,
+    "min": 110,
+    "razon": "Casaca acolchada Zara nueva con etiqueta. Zara nueva con etiqueta: en tienda cuesta bastante más; en Marketplace se vende cerca de la mitad.",
+    "precio": 115
+  },
+  "precio_pendiente": false,
+  "descripcion_original": "Casaca acolchada corta Zara rosada para mujer, talla M, nueva con etiqueta, cierre con botones a presión, dos bolsillos al frente y puños con broche, a 118 soles",
+  "aprobaciones_requeridas": 1
+}

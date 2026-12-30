@@ -3,18 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Vender · ModaStore</title>
+<title>Vender · ModaTexStore</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;750&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<script src="/ui/tema.js?v=20261223modastore4"></script>
-<link rel="stylesheet" href="/ui/estilo.css?v=20261223modastore4">
-<script async src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-<script defer src="/ui/vender.js?v=20261223modastore4"></script>
+<script src="/ui/tema.js?v=20261228modatexstore35"></script>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/ui/icon-180.png">
+<link rel="stylesheet" href="/ui/estilo.css?v=20261228modatexstore35">
+<link rel="stylesheet" href="/ui/iconos.css?v=20261228modatexstore35">
+<script defer src="/ui/vender.js?v=20261228modatexstore35"></script>
 </head>
 <body class="vd-pagina">
 <header class="vd-cabecera">
-  <div><small>ModaStore</small><h1>Vender</h1><p id="vd-cantidad" aria-live="polite"></p></div>
+  <img class="vd-logo" src="/ui/logo.svg" alt="" width="46" height="46">
+  <div><small>ModaTexStore</small><h1>Vender</h1><p id="vd-cantidad" aria-live="polite"></p></div>
   <button id="vd-pdf" class="btn" type="button" hidden><i class="ph ph-file-pdf" aria-hidden="true"></i><span>Catálogo PDF</span></button>
   <a id="vd-inventario" class="btn btn-ghost" href="/inventario" hidden>Inventario</a>
   <form id="vd-salir" method="post" action="/salir" hidden><button class="btn btn-ghost">Salir</button></form>
@@ -45,6 +49,7 @@
     </div>
   </section>
 </main>
+<footer class="licares"><span>Hecho por</span><img src="/ui/licares.svg" alt="Licares Solutions" width="139" height="44"></footer>
 <dialog class="vd-confirmar" id="vd-confirmar" aria-labelledby="vd-confirmar-titulo">
   <form method="dialog">
     <h2 id="vd-confirmar-titulo">¿Se vendió esta prenda?</h2>
@@ -55,7 +60,8 @@
 </dialog>
 <dialog class="vd-clienta" id="vd-clienta" aria-label="Mostrar a la clienta">
   <div class="vd-clienta-cuerpo">
-    <button class="btn btn-ghost vd-cerrar" type="button" id="vd-cerrar" autofocus><i class="ph ph-x" aria-hidden="true"></i> Cerrar</button>
+    <div class="vd-clienta-cab"><img src="/ui/logo.svg" alt="" width="32" height="32"><b>ModaTexStore</b>
+    <button class="btn btn-ghost vd-cerrar" type="button" id="vd-cerrar" autofocus><i class="ph ph-x" aria-hidden="true"></i> Cerrar</button></div>
     <div class="vd-clienta-foto" id="vd-clienta-foto"></div>
     <div class="vd-clienta-pie">
       <button class="btn" type="button" id="vd-anterior" aria-label="Prenda anterior"><span aria-hidden="true">‹</span></button>
@@ -65,5 +71,6 @@
   </div>
 </dialog>
 <div class="vd-toasts" id="vd-toasts" aria-live="polite"></div>
+<script src="/ui/instalar.js?v=20261228modatexstore35"></script>
 </body>
 </html>

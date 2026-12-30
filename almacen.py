@@ -38,7 +38,7 @@ def _secuencia_path() -> Path:
 ID_OK = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 ESTADOS = ("borrador", "en_cola", "publicando", "publicado", "error")
 EXT_FOTO = {".jpg", ".jpeg", ".png"}
-APROBACIONES_REQUERIDAS = 2
+APROBACIONES_REQUERIDAS = 1
 
 
 def ya() -> datetime:
@@ -71,18 +71,12 @@ def aprobaciones(d: dict, ficha: dict | None = None) -> list[dict]:
         return []
     f = ficha or d.get("ficha") or {}
     huella = huella_ficha(f)
-    firma = ""
-    if d.get("estado") in ("borrador", "error", "en_cola", "publicando"):
-        from revision_precio import fuentes
-        firma = fuentes({**d, "ficha": f})["firma"]
-        if not firma:
-            return []
     salida = []
     vistos = set()
     for item in items:
         if not isinstance(item, dict) or item.get("huella") != huella:
             continue
-        if firma and item.get("fuentes") != firma:
+        if item.get("admin") is not True:
             continue
         dispositivo = str(item.get("dispositivo_id") or "").strip()
         if not dispositivo or dispositivo in vistos:
@@ -93,7 +87,7 @@ def aprobaciones(d: dict, ficha: dict | None = None) -> list[dict]:
 
 
 def puede_publicar(d: dict) -> bool:
-    """Solo dos dispositivos distintos pueden habilitar la publicación."""
+    """Una sola aprobación de un admin habilita la publicación."""
     return len(aprobaciones(d)) >= APROBACIONES_REQUERIDAS
 
 
@@ -546,10 +540,12 @@ def borrar(pid: str) -> None:
 
 
 def publicadas_hoy() -> int:
+    """Anuncios subidos hoy por el publicador; las marcadas a mano como publicadas no gastan el tope."""
     hoy = ya().strftime("%Y-%m-%d")
     total = 0
     for d in todas():
-        total += sum(1 for i in d.get("intentos") or [] if i.get("estado") == "publicado" and str(i.get("fecha", "")).startswith(hoy))
+        total += sum(1 for i in d.get("intentos") or [] if i.get("estado") == "publicado"
+                     and i.get("detalle") != "Publicada por el usuario" and str(i.get("fecha", "")).startswith(hoy))
     return total
 
 

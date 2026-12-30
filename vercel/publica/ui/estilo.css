@@ -219,18 +219,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .filtros button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 .filtros button span { font-variant-numeric: tabular-nums; color: var(--text-3); margin-left: 3px; }
 @media (min-width: 681px) {
-  section.card:has(> #filtros) { display: grid; grid-template-columns: 208px minmax(0, 1fr); }
+  section.card:has(> #filtros) { display: grid; grid-template-columns: 208px minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; }
   section.card:has(> #filtros) > .card-head,
   section.card:has(> #filtros) > .doble-aprobacion { grid-column: 1 / -1; }
   section.card:has(> #filtros) > #filtros { grid-column: 1; grid-row: 3 / span 2; display: grid; align-content: start; gap: 8px; padding: 16px 12px; border-right: 1px solid var(--border); border-bottom: 0; }
   section.card:has(> #filtros) > #filtros::before { content: "Filtrar por estado"; padding: 0 4px 4px; color: var(--text-3); font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
   section.card:has(> #filtros) > #filtros button { width: 100%; min-height: 38px; padding: 0 10px; border-radius: var(--radius-sm); text-align: left; }
-  section.card:has(> #filtros) > #lista { grid-column: 2; grid-row: 3 / span 2; min-width: 0; }
+  section.card:has(> #filtros) > #lista { grid-column: 2; grid-row: 4; min-width: 0; }
+  section.card:has(> #filtros) > #corte { grid-column: 2; grid-row: 3; }
 }
 @media (max-width: 680px) {
   section.card:has(> #filtros) > #filtros { overflow-x: auto; flex-wrap: nowrap; padding-left: 16px; padding-right: 16px; scrollbar-width: thin; }
   section.card:has(> #filtros) > #filtros button { flex: 0 0 auto; }
 }
+@media (pointer: coarse) { .filtros button, section.card:has(> #filtros) > #filtros button { min-height: 44px; } }
 
 .lista { list-style: none; margin: 0; padding: 0; }
 .lista li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--border); }
@@ -248,6 +250,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .lista .ops { grid-column: 1 / -1; flex-wrap: wrap; }
 }
 .vacio { padding: 36px 20px; text-align: center; color: var(--text-3); display: grid; gap: 6px; justify-items: center; }
+.lista.inv li.vacio { grid-template-columns: minmax(0, 1fr); padding: 36px 20px; gap: 6px; }
+/* Un estado largo se corta con «…»: el nombre siempre se lee entero en el celular. */
+@media (max-width: 680px) { .top .estado-pub { max-width: calc(100vw - 296px); white-space: nowrap; } .top .estado-pub .punto { flex: none; } #estado-txt { overflow: hidden; text-overflow: ellipsis; } }
+@media (max-width: 420px) { .top .estado-pub { max-width: calc(100vw - 266px); } }
+#corte .aviso { margin: 12px 16px; align-items: center; }
+@media (max-width: 680px) { .ver-mas .btn { width: 100%; } }
+.lista.inv li.ver-mas { grid-template-columns: minmax(0, 1fr); justify-items: center; }
 .vacio i { font-size: 34px; }
 .vacio b { color: var(--text); }
 
@@ -623,6 +632,7 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 .vd-cabecera { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 6px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); background: var(--bg); border-bottom: 1px solid var(--border); }
 .vd-cabecera > div:first-child { margin-right: auto; }
 .vd-cabecera h1 { font-size: 23px; }
+.vd-cabecera small { display: block; font-size: 12px; font-weight: 600; color: var(--accent); }
 .vd-cabecera p { color: var(--text-2); font-size: 13px; }
 .vd-cabecera .temas-panel { left: auto; right: 0; }
 @media (max-width: 440px) {
@@ -658,6 +668,8 @@ dialog .card-body { max-height: calc(100vh - 180px); overflow: auto; }
 .vd-precio { font-size: clamp(34px, 8vw, 48px); line-height: 1.1; font-weight: 700; }
 .vd-meta { margin: 6px 0 10px; color: var(--text-2); }
 .vd-meta:empty { display: none; }
+.vd-faltan { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+.vd-faltan:empty { display: none; }
 .vd-informacion h2 { margin: 8px 0; }
 .vd-speech { margin-top: 20px; padding: 12px 0; border-block: 1px solid var(--border); }
 .vd-speech > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

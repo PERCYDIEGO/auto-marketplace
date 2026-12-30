@@ -93,18 +93,32 @@ def una_vuelta() -> None:
             return
 
 
+def respuesta_automatica() -> None:
+    """Con la respuesta automática prendida, revisa la bandeja aunque nadie tenga la página abierta."""
+    import almacen
+    import mensajes
+    from publicar_marketplace import corriendo
+    cfg = almacen.config()
+    if mensajes.auto_de(cfg)["activa"] and mensajes.toca_revisar(cfg) and not corriendo():
+        lanzar(["--mensajes"], False)
+        time.sleep(20)
+
+
 def main() -> None:
     if not nube.activa():
         print("El modo nube está apagado (falta AM_NUBE=1 en ~/.secretos/auto-marketplace.env). No hay nada que hacer.")
         return
     log(f"trabajador prendido en {socket.gethostname()}")
-    ultimo_latido = 0.0
+    ultimo_latido = ultima_auto = 0.0
     while True:
         try:
             if time.time() - ultimo_latido > 30:
                 latido()
                 ultimo_latido = time.time()
             una_vuelta()
+            if time.time() - ultima_auto > 60:
+                ultima_auto = time.time()
+                respuesta_automatica()
         except Exception as exc:  # noqa: BLE001 - internet caído un rato: se reintenta
             log(f"aviso: {exc}")
             time.sleep(25)

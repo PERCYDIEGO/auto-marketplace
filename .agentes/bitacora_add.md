@@ -1,0 +1,5 @@
+# Bitácora de cambios de agentes (se agrega abajo, no se borra)
+# AAAA-MM-DD HH:MM | agente | qué cambió y por qué | archivos | respaldo
+...
+# LÍNEA 127 EN ADELANTE ES DE CLAUDE (esta sesión)
+2026-12-26 16:40 | claude | Completa: 1 aprobación admin (almacen.py), debate 3 opiniones Hermes+web (revision_precio.py, app.py), tests 72/72 en landing, 63/63 en main. Capturas ANTES/DESPUÉS enviadas a @Pc_percy_bot. Deploy OK en Vercel (https://auto-marketplace-ten.vercel.app). Mensaje "precios por cambiar" es normal para prendas publicadas con precio desactualizado vs Marketplace. Para limpiar el panel local: recargar desde Drive o reiniciar 8090. | app.py, almacen.py, revision_precio.py, precios.py, publicar_marketplace.js, ui/inventario.js, ui/inventario.html, test_auto_marketplace.py | *.bak.20261226
